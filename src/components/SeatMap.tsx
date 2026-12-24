@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useI18n } from "../i18n/I18nContext";
 import {
   defaultLayoutId,
   layoutsForMode,
@@ -11,17 +12,29 @@ import type { TravelMode, WindowSide } from "../lib/types";
 interface SeatMapProps {
   mode: TravelMode;
   preferredSide: WindowSide | "either";
+  layoutId?: string;
+  onLayoutChange?: (layoutId: string) => void;
 }
 
-export function SeatMap({ mode, preferredSide }: SeatMapProps) {
+export function SeatMap({ mode, preferredSide, layoutId: layoutIdProp, onLayoutChange }: SeatMapProps) {
+  const { t } = useI18n();
   const layouts = layoutsForMode(mode);
-  const [layoutId, setLayoutId] = useState(defaultLayoutId(mode));
+  const [layoutIdState, setLayoutIdState] = useState(layoutIdProp || defaultLayoutId(mode));
+  const layoutId = layoutIdProp || layoutIdState;
   const [travellers, setTravellers] = useState(1);
   const [cabin, setCabin] = useState<CabinZone | "any">("any");
   const layout = layouts.find((item) => item.id === layoutId) ?? layouts[0];
 
   useEffect(() => {
-    setLayoutId(defaultLayoutId(mode));
+    if (layoutIdProp && layoutsForMode(mode).some((item) => item.id === layoutIdProp)) {
+      setLayoutIdState(layoutIdProp);
+      return;
+    }
+    const next = defaultLayoutId(mode);
+    setLayoutIdState(next);
+    onLayoutChange?.(next);
+    // Restore a shared layout when present; otherwise reset to the mode default.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   const recommendation = useMemo(() => {
@@ -36,13 +49,19 @@ export function SeatMap({ mode, preferredSide }: SeatMapProps) {
 
   return (
     <section className="panel seat-panel" id="seats">
-      <p className="eyebrow">Seat map</p>
-      <h2>Pick a coach or cabin layout</h2>
+      <p className="eyebrow">{t("seatMap")}</p>
+      <h2>{t("pickLayout")}</h2>
       <p className="note">{recommendation.notice}</p>
       <div className="seat-controls">
         <label>
-          Layout
-          <select value={layout.id} onChange={(event) => setLayoutId(event.target.value)}>
+          {t("layout")}
+          <select
+            value={layout.id}
+            onChange={(event) => {
+              setLayoutIdState(event.target.value);
+              onLayoutChange?.(event.target.value);
+            }}
+          >
             {layouts.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
@@ -51,7 +70,7 @@ export function SeatMap({ mode, preferredSide }: SeatMapProps) {
           </select>
         </label>
         <label>
-          Travellers
+          {t("travellers")}
           <select value={travellers} onChange={(event) => setTravellers(Number(event.target.value))}>
             {[1, 2, 3, 4, 5, 6].map((count) => (
               <option key={count} value={count}>
@@ -62,30 +81,33 @@ export function SeatMap({ mode, preferredSide }: SeatMapProps) {
         </label>
         {mode === "flight" && (
           <label>
-            Cabin
+            {t("cabin")}
             <select value={cabin} onChange={(event) => setCabin(event.target.value as CabinZone | "any")}>
-              <option value="any">Any cabin</option>
-              <option value="front">Front</option>
-              <option value="middle">Middle</option>
-              <option value="rear">Rear</option>
+              <option value="any">{t("cabinAny")}</option>
+              <option value="front">{t("cabinFront")}</option>
+              <option value="middle">{t("cabinMiddle")}</option>
+              <option value="rear">{t("cabinRear")}</option>
             </select>
           </label>
         )}
       </div>
       <p className="hint">
-        Preferred side: {preferredSide === "either" ? "either window" : `${preferredSide} window`}. Family planner
-        highlights up to {travellers} adjacent seat{travellers === 1 ? "" : "s"}.
+        {t("preferredSide", {
+          side: preferredSide === "either" ? t("eitherWindow") : t("windowSide", { side: preferredSide === "left" ? t("left") : t("right") }),
+          count: travellers,
+          plural: travellers === 1 ? "" : "s",
+        })}
       </p>
       <SeatGrid layout={layout} recommendedIds={recommendedIds} familyIds={familyIds} />
       <ul className="seat-legend">
         <li>
-          <span className="swatch rec" /> Recommended window
+          <span className="swatch rec" /> {t("recommendedWindow")}
         </li>
         <li>
-          <span className="swatch fam" /> Family block
+          <span className="swatch fam" /> {t("familyBlock")}
         </li>
         <li>
-          <span className="swatch wing" /> Wing / engine zone
+          <span className="swatch wing" /> {t("wingZone")}
         </li>
       </ul>
       {layout.notes

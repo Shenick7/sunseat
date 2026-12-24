@@ -91,10 +91,20 @@ export function addDaysIso(iso: string, days: number): string {
   return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
 }
 
-export function formatDuration(totalMin: number): string {
+export function formatDuration(totalMin: number, locale: "en" | "hi" | "ta" = "en"): string {
   const rounded = Math.max(0, Math.round(totalMin));
   const hours = Math.floor(rounded / 60);
   const minutes = rounded % 60;
+  if (locale === "hi") {
+    if (hours === 0) return `${minutes} मिनट`;
+    if (minutes === 0) return `${hours} घंटे`;
+    return `${hours} घंटे ${minutes} मिनट`;
+  }
+  if (locale === "ta") {
+    if (hours === 0) return `${minutes} நிமிடம்`;
+    if (minutes === 0) return `${hours} மணி`;
+    return `${hours} மணி ${minutes} நிமிடம்`;
+  }
   if (hours === 0) return `${minutes} min`;
   if (minutes === 0) return `${hours} hr`;
   return `${hours} hr ${minutes} min`;

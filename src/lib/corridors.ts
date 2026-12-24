@@ -135,13 +135,27 @@ const CORRIDORS: Corridor[] = [
   {
     a: "chennai",
     b: "puducherry",
-    modes: ["train", "bus"],
+    modes: ["train"],
     via: [
       { lat: 12.925, lon: 80.1, label: "Tambaram" },
       { lat: 12.682, lon: 79.989, label: "Chengalpattu" },
       { lat: 12.496, lon: 79.89, label: "Madurantakam" },
       { lat: 12.226, lon: 79.65, label: "Tindivanam" },
       { lat: 12.05, lon: 79.84, label: "Auroville Road" },
+    ],
+  },
+  {
+    a: "chennai",
+    b: "puducherry",
+    modes: ["bus"],
+    via: [
+      { lat: 12.983, lon: 80.259, label: "Thiruvanmiyur" },
+      { lat: 12.6208, lon: 80.1945, label: "Mahabalipuram" },
+      { lat: 12.502, lon: 80.16, label: "Kalpakkam" },
+      { lat: 12.192, lon: 79.944, label: "Marakkanam" },
+    ],
+    notes: [
+      "Bus geometry follows the East Coast Road along the Bay of Bengal. Individual operators may use the inland GST road instead.",
     ],
   },
   {
