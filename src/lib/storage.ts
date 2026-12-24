@@ -1,0 +1,72 @@
+import type { TravelMode } from "./types";
+
+export interface SavedRoute {
+  id: string;
+  mode: TravelMode;
+  originId: string;
+  destId: string;
+  originLabel: string;
+  destLabel: string;
+  savedAt: number;
+}
+
+const RECENT_KEY = "sunseat.recent.v1";
+const FAV_KEY = "sunseat.favourites.v1";
+const MAX_RECENT = 8;
+const MAX_FAV = 12;
+
+function readList(key: string): SavedRoute[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SavedRoute[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeList(key: string, items: SavedRoute[]) {
+  if (typeof localStorage === "undefined") return;
+  localStorage.setItem(key, JSON.stringify(items));
+}
+
+export function routeId(mode: TravelMode, originId: string, destId: string): string {
+  return `${mode}|${originId}|${destId}`;
+}
+
+export function loadRecentRoutes(): SavedRoute[] {
+  return readList(RECENT_KEY);
+}
+
+export function loadFavouriteRoutes(): SavedRoute[] {
+  return readList(FAV_KEY);
+}
+
+export function rememberRoute(route: Omit<SavedRoute, "id" | "savedAt">): SavedRoute[] {
+  const next: SavedRoute = {
+    ...route,
+    id: routeId(route.mode, route.originId, route.destId),
+    savedAt: Date.now(),
+  };
+  const items = [next, ...loadRecentRoutes().filter((item) => item.id !== next.id)].slice(0, MAX_RECENT);
+  writeList(RECENT_KEY, items);
+  return items;
+}
+
+export function toggleFavourite(route: Omit<SavedRoute, "id" | "savedAt">): SavedRoute[] {
+  const id = routeId(route.mode, route.originId, route.destId);
+  const current = loadFavouriteRoutes();
+  const exists = current.some((item) => item.id === id);
+  const items = exists
+    ? current.filter((item) => item.id !== id)
+    : [{ ...route, id, savedAt: Date.now() }, ...current].slice(0, MAX_FAV);
+  writeList(FAV_KEY, items);
+  return items;
+}
+
+export function isFavourite(mode: TravelMode, originId: string, destId: string): boolean {
+  const id = routeId(mode, originId, destId);
+  return loadFavouriteRoutes().some((item) => item.id === id);
+}

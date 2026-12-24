@@ -1,4 +1,4 @@
-import { corridorWaypoints } from "./corridors";
+import { resolveRouteGeometry, type RouteConfidence, type RouteSource } from "./corridors";
 import {
   angleDelta,
   buildPath,
@@ -8,11 +8,20 @@ import {
   type SampledPath,
 } from "./geo";
 import { nearestPlace } from "./places";
-import { HORIZON_ELEVATION, isSunUp, solarPosition } from "./solar";
+import {
+  CIVIL_TWILIGHT_ELEVATION,
+  HORIZON_ELEVATION,
+  horizonDipDegrees,
+  horizonElevationForAltitude,
+  isSunUp,
+  solarPosition,
+} from "./solar";
 import { formatClock } from "./time";
 import type { Place, Priority, SunSide, TravelMode, Waypoint, WindowSide } from "./types";
 
 export type SegmentClass = "left-sun" | "right-sun" | "overhead" | "night" | "ahead" | "behind" | "twilight";
+
+export const DEFAULT_CRUISE_ALTITUDE_M = 11_000;
 
 export interface JourneySample {
   minutes: number;
@@ -62,10 +71,21 @@ export interface JourneyResult {
   rightShadePct: number;
   leftHarshMin: number;
   rightHarshMin: number;
+  daylightMin: number;
+  nighttimeMin: number;
+  twilightMin: number;
+  leftDirectSunMin: number;
+  rightDirectSunMin: number;
   events: SunEvent[];
   verdict: Verdict;
   path: SampledPath;
   displayTz: string;
+  routeSource: RouteSource;
+  routeConfidence: RouteConfidence;
+  routeLabel: string;
+  routeNotes: string[];
+  cruiseAltitudeM: number;
+  altitudeNote: string | null;
 }
 
 export interface JourneyInput {
@@ -75,6 +95,7 @@ export interface JourneyInput {
   departureUtc: Date;
   durationMin: number;
   priority: Priority;
+  cruiseAltitudeM?: number;
 }
 
 const SAMPLE_STEP_MIN = 10;
@@ -100,10 +121,10 @@ export function routeDistanceKm(origin: Place, destination: Place, mode: TravelM
 }
 
 export function buildJourneyPath(origin: Place, destination: Place, mode: TravelMode): SampledPath {
-  const via = corridorWaypoints(origin.corridorKey, destination.corridorKey, mode);
+  const geometry = resolveRouteGeometry(origin, destination, mode);
   const waypoints: Waypoint[] = [
     { lat: origin.lat, lon: origin.lon, label: origin.city },
-    ...via,
+    ...geometry.waypoints,
     { lat: destination.lat, lon: destination.lon, label: destination.city },
   ];
   return buildPath(waypoints);
@@ -113,15 +134,19 @@ export function relativeAzimuth(sunAzimuth: number, heading: number): number {
   return angleDelta(heading, sunAzimuth);
 }
 
-export function classifySun(elevation: number, relative: number): {
+export function classifySun(
+  elevation: number,
+  relative: number,
+  horizonElevation = HORIZON_ELEVATION,
+): {
   klass: SegmentClass;
   sunSide: SunSide;
   glare: number;
 } {
-  if (elevation < -6) {
+  if (elevation < CIVIL_TWILIGHT_ELEVATION) {
     return { klass: "night", sunSide: "none", glare: 0 };
   }
-  if (!isSunUp(elevation)) {
+  if (!isSunUp(elevation, horizonElevation)) {
     return { klass: "twilight", sunSide: "none", glare: 0 };
   }
   if (elevation >= OVERHEAD_ELEVATION) {
@@ -176,6 +201,7 @@ export function sampleAt(
   fallbackLabel: string,
   origin?: Place,
   destination?: Place,
+  altitudeM = 0,
 ): JourneySample {
   const clamped = Math.min(durationMin, Math.max(0, minutes));
   const fraction = durationMin <= 0 ? 0 : clamped / durationMin;
@@ -184,7 +210,8 @@ export function sampleAt(
   const utc = new Date(departureUtc.getTime() + clamped * 60000);
   const sun = solarPosition(utc, point.lat, point.lon);
   const relative = relativeAzimuth(sun.azimuth, heading);
-  const classified = classifySun(sun.elevation, relative);
+  const horizon = horizonElevationForAltitude(altitudeM);
+  const classified = classifySun(sun.elevation, relative, horizon);
   return {
     minutes: clamped,
     utc,
@@ -211,13 +238,15 @@ function findHorizonCrossing(
   startMin: number,
   endMin: number,
   rising: boolean,
+  altitudeM: number,
 ): number | null {
+  const horizon = horizonElevationForAltitude(altitudeM);
   let lo = startMin;
   let hi = endMin;
   for (let i = 0; i < 18; i += 1) {
     const mid = (lo + hi) / 2;
-    const sample = sampleAt(path, departureUtc, durationMin, mid, "");
-    const up = sample.elevation >= HORIZON_ELEVATION;
+    const sample = sampleAt(path, departureUtc, durationMin, mid, "", undefined, undefined, altitudeM);
+    const up = sample.elevation >= horizon;
     if (rising ? up : !up) hi = mid;
     else lo = mid;
   }
@@ -231,6 +260,10 @@ function windowName(mode: TravelMode, side: WindowSide): string {
   return side === "left" ? "LEFT Window" : "RIGHT Window";
 }
 
+function shadePhrase(pct: number): string {
+  return `${Math.round(pct)}% estimated shade from direct sunlight`;
+}
+
 function buildVerdict(
   mode: TravelMode,
   priority: Priority,
@@ -238,13 +271,14 @@ function buildVerdict(
   rightShadePct: number,
   events: SunEvent[],
   samples: JourneySample[],
+  daylightMin: number,
 ): Verdict {
   const nightish = samples.every((sample) => sample.klass === "night" || sample.klass === "twilight");
-  if (nightish) {
+  if (nightish || daylightMin < 1) {
     return {
       side: "either",
-      headline: "Either window — night journey",
-      detail: "The sun stays below the horizon for this trip, so both sides stay shaded.",
+      headline: "Night journey — no direct sunlight",
+      detail: "The sun stays below the horizon for this trip. Nighttime is reported separately from daytime shade.",
       shadePct: 100,
     };
   }
@@ -293,7 +327,7 @@ function buildVerdict(
     return {
       side: cooler,
       headline: `Either side is close — ${windowName(mode, cooler)} is slightly cooler`,
-      detail: `Left shade ${Math.round(leftShadePct)}% · Right shade ${Math.round(rightShadePct)}%.`,
+      detail: `Left ${shadePhrase(leftShadePct)} · Right ${shadePhrase(rightShadePct)}.`,
       shadePct: Math.max(leftShadePct, rightShadePct),
     };
   }
@@ -301,7 +335,7 @@ function buildVerdict(
   const shade = side === "left" ? leftShadePct : rightShadePct;
   return {
     side,
-    headline: `Pick ${windowName(mode, side)} — ${Math.round(shade)}% Shade`,
+    headline: `Pick ${windowName(mode, side)} — ${shadePhrase(shade)}`,
     detail:
       side === "left"
         ? "The right windows take more of the direct sun on this run."
@@ -312,14 +346,26 @@ function buildVerdict(
 
 export function analyzeJourney(input: JourneyInput): JourneyResult {
   const durationMin = Math.min(1800, Math.max(15, input.durationMin));
+  const geometry = resolveRouteGeometry(input.origin, input.destination, input.mode);
   const path = buildJourneyPath(input.origin, input.destination, input.mode);
   const displayTz = input.origin.tz;
+  const cruiseAltitudeM =
+    input.mode === "flight" ? Math.max(0, input.cruiseAltitudeM ?? DEFAULT_CRUISE_ALTITUDE_M) : 0;
   const samples: JourneySample[] = [];
   const steps = Math.max(1, Math.ceil(durationMin / SAMPLE_STEP_MIN));
   for (let i = 0; i <= steps; i += 1) {
     const minutes = Math.min(durationMin, (i * durationMin) / steps);
     samples.push(
-      sampleAt(path, input.departureUtc, durationMin, minutes, input.origin.city, input.origin, input.destination),
+      sampleAt(
+        path,
+        input.departureUtc,
+        durationMin,
+        minutes,
+        input.origin.city,
+        input.origin,
+        input.destination,
+        cruiseAltitudeM,
+      ),
     );
   }
 
@@ -327,7 +373,13 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
   let rightShade = 0;
   let leftHarsh = 0;
   let rightHarsh = 0;
+  let daylight = 0;
+  let nighttime = 0;
+  let twilight = 0;
+  let leftDirect = 0;
+  let rightDirect = 0;
   let total = 0;
+  const horizon = horizonElevationForAltitude(cruiseAltitudeM);
   for (let i = 0; i < samples.length - 1; i += 1) {
     const start = samples[i];
     const end = samples[i + 1];
@@ -340,12 +392,18 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
       input.origin.city,
       input.origin,
       input.destination,
+      cruiseAltitudeM,
     );
     total += dt;
     if (mid.leftShaded) leftShade += dt;
     if (mid.rightShaded) rightShade += dt;
     if (mid.klass === "left-sun" && mid.elevation > 0 && mid.elevation < HARSH_ELEVATION) leftHarsh += dt;
     if (mid.klass === "right-sun" && mid.elevation > 0 && mid.elevation < HARSH_ELEVATION) rightHarsh += dt;
+    if (mid.klass === "left-sun") leftDirect += dt;
+    if (mid.klass === "right-sun") rightDirect += dt;
+    if (mid.elevation >= horizon) daylight += dt;
+    else if (mid.elevation >= CIVIL_TWILIGHT_ELEVATION) twilight += dt;
+    else nighttime += dt;
   }
 
   const leftShadePct = total === 0 ? 100 : (leftShade / total) * 100;
@@ -355,13 +413,30 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
   for (let i = 0; i < samples.length - 1; i += 1) {
     const a = samples[i];
     const b = samples[i + 1];
-    const aUp = a.elevation >= HORIZON_ELEVATION;
-    const bUp = b.elevation >= HORIZON_ELEVATION;
+    const aUp = a.elevation >= horizon;
+    const bUp = b.elevation >= horizon;
     if (aUp === bUp) continue;
     const rising = !aUp && bUp;
-    const at = findHorizonCrossing(path, input.departureUtc, durationMin, a.minutes, b.minutes, rising);
+    const at = findHorizonCrossing(
+      path,
+      input.departureUtc,
+      durationMin,
+      a.minutes,
+      b.minutes,
+      rising,
+      cruiseAltitudeM,
+    );
     if (at == null) continue;
-    const hit = sampleAt(path, input.departureUtc, durationMin, at, input.origin.city, input.origin, input.destination);
+    const hit = sampleAt(
+      path,
+      input.departureUtc,
+      durationMin,
+      at,
+      input.origin.city,
+      input.origin,
+      input.destination,
+      cruiseAltitudeM,
+    );
     const justAfter = sampleAt(
       path,
       input.departureUtc,
@@ -370,6 +445,7 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
       input.origin.city,
       input.origin,
       input.destination,
+      cruiseAltitudeM,
     );
     const side = justAfter.sunSide === "none" ? hit.sunSide : justAfter.sunSide;
     events.push({
@@ -384,7 +460,12 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
     });
   }
 
-  const verdict = buildVerdict(input.mode, input.priority, leftShadePct, rightShadePct, events, samples);
+  const verdict = buildVerdict(input.mode, input.priority, leftShadePct, rightShadePct, events, samples, daylight);
+  const dip = horizonDipDegrees(cruiseAltitudeM);
+  const altitudeNote =
+    input.mode === "flight"
+      ? `Estimated cruise-altitude effect: at about ${Math.round(cruiseAltitudeM / 1000)} km the horizon dips by ${dip.toFixed(1)}°, so sunrise can appear earlier and sunset later than at sea level.`
+      : null;
 
   return {
     mode: input.mode,
@@ -398,10 +479,21 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
     rightShadePct,
     leftHarshMin: leftHarsh,
     rightHarshMin: rightHarsh,
+    daylightMin: daylight,
+    nighttimeMin: nighttime,
+    twilightMin: twilight,
+    leftDirectSunMin: leftDirect,
+    rightDirectSunMin: rightDirect,
     events,
     verdict,
     path,
     displayTz,
+    routeSource: geometry.source,
+    routeConfidence: geometry.confidence,
+    routeLabel: geometry.label,
+    routeNotes: geometry.notes,
+    cruiseAltitudeM,
+    altitudeNote,
   };
 }
 
@@ -417,8 +509,10 @@ export function summaryText(result: JourneyResult, priority: Priority): string {
     `SunSeat: ${result.origin.city} → ${result.destination.city} · ${result.mode}`,
     `Depart ${formatClock(result.departureUtc, result.displayTz)} · ${Math.round(result.durationMin)} min`,
     result.verdict.headline,
-    `Left shade ${Math.round(result.leftShadePct)}% · Right shade ${Math.round(result.rightShadePct)}%`,
+    `Left ${shadePhrase(result.leftShadePct)} · Right ${shadePhrase(result.rightShadePct)}`,
+    `Daylight ${Math.round(result.daylightMin)} min · Night ${Math.round(result.nighttimeMin)} min · Direct sun L ${Math.round(result.leftDirectSunMin)} / R ${Math.round(result.rightDirectSunMin)} min`,
     `Harsh sun: Left ${Math.round(result.leftHarshMin)} min · Right ${Math.round(result.rightHarshMin)} min`,
+    result.routeLabel,
     eventLine,
     priority === "shade" ? "Priority: max shade" : "Priority: sunrise / sunset views",
     "SunSeat — A Shenick Jain Product · Free forever",

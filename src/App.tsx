@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CabinView } from "./components/CabinView";
 import { PlaceField } from "./components/PlaceField";
+import { PlannerPanel } from "./components/PlannerPanel";
+import { SeatMap } from "./components/SeatMap";
 import { POPULAR_CORRIDORS } from "./lib/corridors";
 import {
   analyzeJourney,
@@ -12,6 +14,15 @@ import {
 } from "./lib/journey";
 import { getPlace, PLACES } from "./lib/places";
 import { downloadBlob, renderShareCard } from "./lib/shareCard";
+import {
+  isFavourite,
+  loadFavouriteRoutes,
+  loadRecentRoutes,
+  rememberRoute,
+  toggleFavourite,
+  type SavedRoute,
+} from "./lib/storage";
+import { searchServices } from "./lib/trains";
 import {
   addDaysIso,
   formatClock,
@@ -29,6 +40,8 @@ const MODES: { id: TravelMode; label: string }[] = [
   { id: "bus", label: "Bus" },
   { id: "flight", label: "Flight" },
 ];
+
+type ResultTab = "verdict" | "seats" | "tools";
 
 function adaptPlace(place: Place, mode: TravelMode): Place | null {
   if (place.modes.includes(mode)) return place;
@@ -67,7 +80,7 @@ function sensibleDeparture(timeZone: string): { date: string; time: string } {
 
 function modeNote(mode: TravelMode): string {
   if (mode === "train") {
-    return "Indian coaches have seats facing both ways. Left and Right mean the window on your left or right when you face the direction the train is moving.";
+    return "Indian coaches have seats facing both ways. Left and Right mean the window on your left or right when you face the direction the train is moving. Coach direction is not guaranteed until boarding.";
   }
   if (mode === "bus") {
     return "Left and Right are the windows on your left and right when you face the front of the bus. Works for AC sleeper and seater coaches.";
@@ -103,9 +116,18 @@ export default function App() {
   const [scrub, setScrub] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [shareNote, setShareNote] = useState("");
+  const [tab, setTab] = useState<ResultTab>("verdict");
+  const [serviceQuery, setServiceQuery] = useState("");
+  const [recent, setRecent] = useState<SavedRoute[]>([]);
+  const [favourites, setFavourites] = useState<SavedRoute[]>([]);
   const playRef = useRef<number | null>(null);
   const scrubRef = useRef(0);
   const resultRef = useRef<JourneyResult | null>(null);
+
+  useEffect(() => {
+    setRecent(loadRecentRoutes());
+    setFavourites(loadFavouriteRoutes());
+  }, []);
 
   const distanceKm = origin && destination ? routeDistanceKm(origin, destination, mode) : 0;
   const routeKey = `${origin?.id ?? ""}|${destination?.id ?? ""}|${mode}`;
@@ -146,6 +168,19 @@ export default function App() {
     setScrub(0);
     setPlaying(false);
   }
+
+  useEffect(() => {
+    if (!result) return;
+    setRecent(
+      rememberRoute({
+        mode,
+        originId: result.origin.id,
+        destId: result.destination.id,
+        originLabel: result.origin.city,
+        destLabel: result.destination.city,
+      }),
+    );
+  }, [result, mode]);
 
   useEffect(() => {
     scrubRef.current = scrub;
@@ -189,8 +224,29 @@ export default function App() {
   }, [playing]);
 
   const live = result
-    ? sampleAt(result.path, result.departureUtc, result.durationMin, scrub, result.origin.city, result.origin, result.destination)
+    ? sampleAt(
+        result.path,
+        result.departureUtc,
+        result.durationMin,
+        scrub,
+        result.origin.city,
+        result.origin,
+        result.destination,
+        result.cruiseAltitudeM,
+      )
     : null;
+
+  const serviceHits = searchServices(serviceQuery, mode);
+
+  function applySaved(route: SavedRoute) {
+    const nextOrigin = getPlace(route.originId);
+    const nextDest = getPlace(route.destId);
+    if (!nextOrigin || !nextDest) return;
+    setMode(route.mode);
+    setOrigin(nextOrigin);
+    setDestination(nextDest);
+    setDurationEdited(false);
+  }
 
   function applyCorridor(id: string) {
     const corridor = POPULAR_CORRIDORS.find((item) => item.id === id);
@@ -271,6 +327,13 @@ export default function App() {
         ))}
       </div>
 
+      {result && (
+        <a className="verdict-banner" href="#verdict">
+          <span>Your window</span>
+          <strong>{result.verdict.headline}</strong>
+        </a>
+      )}
+
       <section className="presets" aria-label="Popular Indian corridors">
         {POPULAR_CORRIDORS.map((corridor) => (
           <button key={corridor.id} type="button" onClick={() => applyCorridor(corridor.id)}>
@@ -280,20 +343,50 @@ export default function App() {
         ))}
       </section>
 
-      {result && (
-        <a className="verdict-banner" href="#verdict">
-          <span>Your window</span>
-          <strong>{result.verdict.headline}</strong>
-        </a>
-      )}
-
       <section className="panel form-panel">
+        {mode === "train" && (
+          <label className="service-search">
+            Train number or name
+            <input
+              value={serviceQuery}
+              placeholder="12621, Tamil Nadu Express, 52453"
+              onChange={(event) => setServiceQuery(event.target.value)}
+            />
+            {serviceHits.length > 0 && (
+              <ul className="suggest static">
+                {serviceHits.map((service) => (
+                  <li key={service.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextOrigin = getPlace(service.originId);
+                        const nextDest = getPlace(service.destId);
+                        if (!nextOrigin || !nextDest) return;
+                        setOrigin(nextOrigin);
+                        setDestination(nextDest);
+                        setDurationMin(clampDuration(service.durationMin));
+                        setDurationEdited(true);
+                        setServiceQuery(`${service.code} · ${service.name}`);
+                      }}
+                    >
+                      <strong>
+                        {service.code} · {service.name}
+                      </strong>
+                      <span>Typical duration estimate, not a live timetable</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </label>
+        )}
+
         <div className="route-row">
           <PlaceField
             label="From"
             mode={mode}
             value={origin}
-            placeholder="City, station, or airport"
+            placeholder="City, station, airport, or code"
             onChange={setOrigin}
           />
           <button
@@ -312,7 +405,7 @@ export default function App() {
             label="To"
             mode={mode}
             value={destination}
-            placeholder="City, station, or airport"
+            placeholder="City, station, airport, or code"
             onChange={setDestination}
           />
         </div>
@@ -357,6 +450,66 @@ export default function App() {
           {durationEdited ? " Duration edited." : " Duration estimated from distance."}
         </p>
 
+        <div className="chip-row">
+          <button
+            type="button"
+            onClick={() => {
+              setOrigin(destination);
+              setDestination(origin);
+              setDurationEdited(false);
+            }}
+          >
+            Reverse journey
+          </button>
+          {origin && destination && (
+            <button
+              type="button"
+              onClick={() =>
+                setFavourites(
+                  toggleFavourite({
+                    mode,
+                    originId: origin.id,
+                    destId: destination.id,
+                    originLabel: origin.city,
+                    destLabel: destination.city,
+                  }),
+                )
+              }
+            >
+              {isFavourite(mode, origin.id, destination.id) ? "Unfavourite route" : "Favourite route"}
+            </button>
+          )}
+        </div>
+
+        {(recent.length > 0 || favourites.length > 0) && (
+          <div className="saved-routes">
+            {favourites.length > 0 && (
+              <div>
+                <p className="hint">Favourite routes</p>
+                <div className="chip-row">
+                  {favourites.map((route) => (
+                    <button key={route.id} type="button" onClick={() => applySaved(route)}>
+                      {route.originLabel} → {route.destLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {recent.length > 0 && (
+              <div>
+                <p className="hint">Recent searches</p>
+                <div className="chip-row">
+                  {recent.map((route) => (
+                    <button key={route.id} type="button" onClick={() => applySaved(route)}>
+                      {route.originLabel} → {route.destLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="priority" role="group" aria-label="Seat priority">
           <button type="button" className={priority === "shade" ? "on" : ""} onClick={() => setPriority("shade")}>
             Max Shade (Coolest)
@@ -381,157 +534,228 @@ export default function App() {
                     ? "Choose a departure date and time"
                     : "Choose two different places"}
           </h2>
-          <p>Search a city, railway station code, or airport code. Popular corridors above fill this in with one tap.</p>
+          <p>Search a city, railway station code, airport code, or train number. Popular corridors above fill this in with one tap.</p>
         </section>
       )}
 
       {result && live && (
-        <div className="results">
-          <section className="verdict panel" id="verdict">
-            <p className="eyebrow">Your window</p>
-            <h2>{result.verdict.headline}</h2>
-            <p>{result.verdict.detail}</p>
-            <div className="bars">
-              <ShadeBar label="Left shade" value={result.leftShadePct} active={result.verdict.side === "left"} />
-              <ShadeBar label="Right shade" value={result.rightShadePct} active={result.verdict.side === "right"} />
-            </div>
-            <div className="stats">
-              <div>
-                <span>Harsh sun, left</span>
-                <strong>{Math.round(result.leftHarshMin)} min</strong>
-              </div>
-              <div>
-                <span>Harsh sun, right</span>
-                <strong>{Math.round(result.rightHarshMin)} min</strong>
-              </div>
-            </div>
-            {result.events.length > 0 ? (
-              <ul className="events">
-                {result.events.map((event) => (
-                  <li key={`${event.kind}-${event.minutes}`}>
-                    <strong>
-                      {event.kind === "sunrise" ? "Sunrise" : "Sunset"} {event.timeLabel}
-                    </strong>
-                    <span>
-                      {event.side === "left" || event.side === "right"
-                        ? `${event.side} window`
-                        : `sun ${event.side}`}{" "}
-                      · near {event.placeLabel}
-                    </span>
-                  </li>
+        <div className="results-wrap">
+          <div className="mode-switch result-tabs" role="tablist" aria-label="Result sections">
+            {(
+              [
+                ["verdict", "Verdict"],
+                ["seats", "Seats"],
+                ["tools", "Plan tools"],
+              ] as [ResultTab, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                className={tab === id ? "on" : ""}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {tab === "verdict" && (
+            <div className="results">
+              <section className="verdict panel" id="verdict">
+                <p className="eyebrow">Your window</p>
+                <h2>{result.verdict.headline}</h2>
+                <p>{result.verdict.detail}</p>
+                <p className="confidence">{result.routeLabel}</p>
+                {result.routeNotes.map((note) => (
+                  <p key={note} className="hint">
+                    {note}
+                  </p>
                 ))}
-              </ul>
-            ) : (
-              <p className="hint">No sunrise or sunset falls inside this journey.</p>
-            )}
-          </section>
+                {result.altitudeNote && <p className="hint">{result.altitudeNote}</p>}
+                <div className="bars">
+                  <ShadeBar
+                    label="Left estimated shade from direct sunlight"
+                    value={result.leftShadePct}
+                    active={result.verdict.side === "left"}
+                  />
+                  <ShadeBar
+                    label="Right estimated shade from direct sunlight"
+                    value={result.rightShadePct}
+                    active={result.verdict.side === "right"}
+                  />
+                </div>
+                <div className="stats triple">
+                  <div>
+                    <span>Daylight duration</span>
+                    <strong>{Math.round(result.daylightMin)} min</strong>
+                  </div>
+                  <div>
+                    <span>Nighttime duration</span>
+                    <strong>{Math.round(result.nighttimeMin)} min</strong>
+                  </div>
+                  <div>
+                    <span>Direct sunlight</span>
+                    <strong>
+                      L {Math.round(result.leftDirectSunMin)} · R {Math.round(result.rightDirectSunMin)} min
+                    </strong>
+                  </div>
+                </div>
+                <div className="stats">
+                  <div>
+                    <span>Harsh sun, left</span>
+                    <strong>{Math.round(result.leftHarshMin)} min</strong>
+                  </div>
+                  <div>
+                    <span>Harsh sun, right</span>
+                    <strong>{Math.round(result.rightHarshMin)} min</strong>
+                  </div>
+                </div>
+                {result.events.length > 0 ? (
+                  <ul className="events">
+                    {result.events.map((event) => (
+                      <li key={`${event.kind}-${event.minutes}`}>
+                        <strong>
+                          {event.kind === "sunrise" ? "Sunrise" : "Sunset"} {event.timeLabel}
+                        </strong>
+                        <span>
+                          {event.side === "left" || event.side === "right"
+                            ? `${event.side} window`
+                            : `sun ${event.side}`}{" "}
+                          · near {event.placeLabel}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="hint">No sunrise or sunset falls inside this journey.</p>
+                )}
+              </section>
 
-          <section className="panel cabin-panel">
-            <div className="cabin-head">
-              <div>
-                <p className="eyebrow">Cabin sun view</p>
-                <h2>
-                  {formatClock(live.utc, result.displayTz)}
-                  {isoDateInZone(live.utc, result.displayTz) !== isoDateInZone(result.departureUtc, result.displayTz) ? (
-                    <span className="place-now">{formatDateLabel(live.utc, result.displayTz)}</span>
-                  ) : null}
-                  <span className="place-now">{live.placeLabel}</span>
-                </h2>
-              </div>
-              <p className="live-side">{classLabel(live.klass)}</p>
-            </div>
-            <div className="timeline">
-              <div className="timeline-controls">
-                <button
-                  type="button"
-                  className="play"
-                  aria-label={playing ? "Pause journey playback" : "Play journey playback"}
-                  onClick={() => {
-                    if (!result) return;
-                    if (playing) {
+              <section className="panel cabin-panel">
+                <div className="cabin-head">
+                  <div>
+                    <p className="eyebrow">Cabin sun view</p>
+                    <h2>
+                      {formatClock(live.utc, result.displayTz)}
+                      {isoDateInZone(live.utc, result.displayTz) !== isoDateInZone(result.departureUtc, result.displayTz) ? (
+                        <span className="place-now">{formatDateLabel(live.utc, result.displayTz)}</span>
+                      ) : null}
+                      <span className="place-now">{live.placeLabel}</span>
+                    </h2>
+                  </div>
+                  <p className="live-side">{classLabel(live.klass)}</p>
+                </div>
+                <div className="timeline">
+                  <div className="timeline-controls">
+                    <button
+                      type="button"
+                      className="play"
+                      aria-label={playing ? "Pause journey playback" : "Play journey playback"}
+                      onClick={() => {
+                        if (!result) return;
+                        if (playing) {
+                          setPlaying(false);
+                          return;
+                        }
+                        if (scrub >= result.durationMin) {
+                          scrubRef.current = 0;
+                          setScrub(0);
+                        }
+                        setPlaying(true);
+                      }}
+                    >
+                      {playing ? "Pause" : "Play"}
+                    </button>
+                    <span>
+                      {formatClock(result.departureUtc, result.displayTz)} →{" "}
+                      {formatClock(new Date(result.departureUtc.getTime() + result.durationMin * 60000), result.displayTz)}
+                    </span>
+                  </div>
+                  <label className="scrub-label" htmlFor="journey-scrub">
+                    Journey timeline
+                  </label>
+                  <input
+                    id="journey-scrub"
+                    type="range"
+                    min={0}
+                    max={result.durationMin}
+                    step={1}
+                    value={Math.round(scrub)}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
                       setPlaying(false);
-                      return;
-                    }
-                    if (scrub >= result.durationMin) {
-                      scrubRef.current = 0;
-                      setScrub(0);
-                    }
-                    setPlaying(true);
-                  }}
-                >
-                  {playing ? "Pause" : "Play"}
-                </button>
-                <span>
-                  {formatClock(result.departureUtc, result.displayTz)} →{" "}
-                  {formatClock(new Date(result.departureUtc.getTime() + result.durationMin * 60000), result.displayTz)}
-                </span>
-              </div>
-              <label className="scrub-label" htmlFor="journey-scrub">
-                Journey timeline
-              </label>
-              <input
-                id="journey-scrub"
-                type="range"
-                min={0}
-                max={result.durationMin}
-                step={1}
-                value={Math.round(scrub)}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  setPlaying(false);
-                  setScrub(next);
-                }}
-              />
-              <div className="strips" aria-hidden="true">
-                <Strip result={result} side="left" />
-                <Strip result={result} side="right" />
-              </div>
-              <div className="strip-legend">
-                <span>Left</span>
-                <span>Right</span>
-              </div>
-            </div>
-            <CabinView mode={mode} sample={live} />
-            <dl className="readout">
-              <div>
-                <dt>Heading</dt>
-                <dd>{Math.round(live.heading)}°</dd>
-              </div>
-              <div>
-                <dt>Sun elevation</dt>
-                <dd>{live.apparentElevation.toFixed(1)}°</dd>
-              </div>
-              <div>
-                <dt>Sun azimuth</dt>
-                <dd>{Math.round(live.azimuth)}°</dd>
-              </div>
-              <div>
-                <dt>Left window</dt>
-                <dd>{live.leftShaded ? "Shaded" : "In sun"}</dd>
-              </div>
-              <div>
-                <dt>Right window</dt>
-                <dd>{live.rightShaded ? "Shaded" : "In sun"}</dd>
-              </div>
-            </dl>
-          </section>
+                      setScrub(next);
+                    }}
+                  />
+                  <div className="strips" aria-hidden="true">
+                    <Strip result={result} side="left" />
+                    <Strip result={result} side="right" />
+                  </div>
+                  <div className="strip-legend">
+                    <span>Left</span>
+                    <span>Right</span>
+                  </div>
+                </div>
+                <CabinView mode={mode} sample={live} />
+                <dl className="readout">
+                  <div>
+                    <dt>Heading</dt>
+                    <dd>{Math.round(live.heading)}°</dd>
+                  </div>
+                  <div>
+                    <dt>Sun elevation</dt>
+                    <dd>{live.apparentElevation.toFixed(1)}°</dd>
+                  </div>
+                  <div>
+                    <dt>Sun azimuth</dt>
+                    <dd>{Math.round(live.azimuth)}°</dd>
+                  </div>
+                  <div>
+                    <dt>Left window</dt>
+                    <dd>{live.leftShaded ? "No direct sun" : "In sun"}</dd>
+                  </div>
+                  <div>
+                    <dt>Right window</dt>
+                    <dd>{live.rightShaded ? "No direct sun" : "In sun"}</dd>
+                  </div>
+                </dl>
+              </section>
 
-          <section className="panel share-panel">
-            <p className="eyebrow">Share the call</p>
-            <h2>Send the window verdict</h2>
-            <div className="share-actions">
-              <button type="button" className="primary" onClick={() => void shareCard()}>
-                Share
-              </button>
-              <button type="button" onClick={() => void downloadCard()}>
-                Download PNG
-              </button>
-              <button type="button" onClick={() => void copySummary()}>
-                Copy summary
-              </button>
+              <section className="panel share-panel">
+                <p className="eyebrow">Share the call</p>
+                <h2>Send the window verdict</h2>
+                <div className="share-actions">
+                  <button type="button" className="primary" onClick={() => void shareCard()}>
+                    Share
+                  </button>
+                  <button type="button" onClick={() => void downloadCard()}>
+                    Download PNG
+                  </button>
+                  <button type="button" onClick={() => void copySummary()}>
+                    Copy summary
+                  </button>
+                </div>
+                {shareNote && <p className="hint">{shareNote}</p>}
+              </section>
             </div>
-            {shareNote && <p className="hint">{shareNote}</p>}
-          </section>
+          )}
+
+          {tab === "seats" && <SeatMap mode={mode} preferredSide={result.verdict.side} />}
+          {tab === "tools" && origin && destination && (
+            <PlannerPanel
+              result={result}
+              mode={mode}
+              origin={origin}
+              destination={destination}
+              date={date}
+              time={time}
+              durationMin={activeDuration}
+              priority={priority}
+              onApplyTime={setTime}
+            />
+          )}
         </div>
       )}
 

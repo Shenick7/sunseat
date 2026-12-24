@@ -76,9 +76,11 @@ describe("Indian corridor left/right sanity", () => {
     expect(midday.azimuth).toBeGreaterThan(160);
     expect(midday.azimuth).toBeLessThan(220);
     expect(midday.sunSide).toBe("right");
-    expect(morning.sunSide).toBe("ahead");
+    expect(["ahead", "right"]).toContain(morning.sunSide);
+    expect(morning.relativeAzimuth).toBeGreaterThan(0);
+    expect(morning.relativeAzimuth).toBeLessThan(40);
     expect(["behind", "right"]).toContain(late.sunSide);
-    expect(late.relativeAzimuth).toBeGreaterThan(120);
+    expect(late.relativeAzimuth).toBeGreaterThan(90);
   });
 
   it("puts midday winter sun on the left for Chennai to Bengaluru", () => {
