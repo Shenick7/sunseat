@@ -1,0 +1,504 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CabinView } from "./components/CabinView";
+import { PlaceField } from "./components/PlaceField";
+import { POPULAR_CORRIDORS } from "./lib/corridors";
+import {
+  analyzeJourney,
+  estimateDurationMin,
+  routeDistanceKm,
+  sampleAt,
+  summaryText,
+  type JourneyResult,
+} from "./lib/journey";
+import { getPlace, PLACES } from "./lib/places";
+import { downloadBlob, renderShareCard } from "./lib/shareCard";
+import {
+  addDaysIso,
+  formatClock,
+  formatDuration,
+  isoDateInZone,
+  parseIsoDate,
+  zonedParts,
+  zonedTimeToUtc,
+} from "./lib/time";
+import type { Place, Priority, TravelMode } from "./lib/types";
+
+const MODES: { id: TravelMode; label: string }[] = [
+  { id: "train", label: "Train" },
+  { id: "bus", label: "Bus" },
+  { id: "flight", label: "Flight" },
+];
+
+function adaptPlace(place: Place, mode: TravelMode): Place {
+  if (place.modes.includes(mode)) return place;
+  const sameCity = PLACES.filter((item) => item.corridorKey === place.corridorKey && item.modes.includes(mode));
+  const preferred =
+    mode === "flight"
+      ? sameCity.find((item) => item.kind === "airport")
+      : mode === "train"
+        ? sameCity.find((item) => item.kind === "station")
+        : sameCity.find((item) => item.kind === "city");
+  return preferred ?? sameCity[0] ?? place;
+}
+
+function sensibleDeparture(timeZone: string): { date: string; time: string } {
+  const now = new Date();
+  const parts = zonedParts(now, timeZone);
+  const date = isoDateInZone(now, timeZone);
+  const minutes = parts.hour * 60 + parts.minute;
+  if (minutes < 6 * 60) return { date, time: "08:00" };
+  if (minutes >= 17 * 60 + 30) return { date: addDaysIso(date, 1), time: "08:00" };
+  const rounded = Math.ceil((minutes + 1) / 15) * 15;
+  const hour = Math.floor(rounded / 60);
+  const minute = rounded % 60;
+  if (hour > 17 || (hour === 17 && minute >= 30)) return { date: addDaysIso(date, 1), time: "08:00" };
+  return { date, time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
+}
+
+function modeNote(mode: TravelMode): string {
+  if (mode === "train") {
+    return "Indian coaches have seats facing both ways. Left and Right mean the window on your left or right when you face the direction the train is moving.";
+  }
+  if (mode === "bus") {
+    return "Left and Right are the windows on your left and right when you face the front of the bus. Works for AC sleeper and seater coaches.";
+  }
+  return "Window A is on the left when you face the nose. Window F is on the right. Rows in the middle of the wing can still see the same sun side.";
+}
+
+function classLabel(klass: JourneyResult["samples"][number]["klass"]): string {
+  if (klass === "left-sun") return "Direct sun on the left";
+  if (klass === "right-sun") return "Direct sun on the right";
+  if (klass === "overhead") return "Sun overhead";
+  if (klass === "night") return "Night";
+  if (klass === "twilight") return "Twilight";
+  if (klass === "ahead") return "Sun ahead";
+  return "Sun behind";
+}
+
+export default function App() {
+  const initialOrigin = getPlace("station-mas")!;
+  const initialDest = getPlace("station-sbc")!;
+  const initialSchedule = sensibleDeparture(initialOrigin.tz);
+  const initialDistance = routeDistanceKm(initialOrigin, initialDest, "train");
+
+  const [mode, setMode] = useState<TravelMode>("train");
+  const [origin, setOrigin] = useState<Place | null>(initialOrigin);
+  const [destination, setDestination] = useState<Place | null>(initialDest);
+  const [date, setDate] = useState(initialSchedule.date);
+  const [time, setTime] = useState(initialSchedule.time);
+  const [durationMin, setDurationMin] = useState(estimateDurationMin(initialDistance, "train"));
+  const [durationEdited, setDurationEdited] = useState(false);
+  const [priority, setPriority] = useState<Priority>("shade");
+  const [scrub, setScrub] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [shareNote, setShareNote] = useState("");
+  const playRef = useRef<number | null>(null);
+
+  const distanceKm = origin && destination ? routeDistanceKm(origin, destination, mode) : 0;
+  const routeKey = `${origin?.id ?? ""}|${destination?.id ?? ""}|${mode}`;
+  const [seenRoute, setSeenRoute] = useState(routeKey);
+  if (routeKey !== seenRoute) {
+    setSeenRoute(routeKey);
+    setDurationEdited(false);
+  }
+  const activeDuration =
+    durationEdited || !origin || !destination ? durationMin : estimateDurationMin(distanceKm, mode);
+
+  const result = useMemo(() => {
+    if (!origin || !destination) return null;
+    if (origin.id === destination.id || (origin.lat === destination.lat && origin.lon === destination.lon)) return null;
+    const { year, month, day } = parseIsoDate(date);
+    const [hour, minute] = time.split(":").map(Number);
+    if (!year || Number.isNaN(hour)) return null;
+    const departureUtc = zonedTimeToUtc(year, month, day, hour, minute || 0, origin.tz);
+    return analyzeJourney({
+      mode,
+      origin,
+      destination,
+      departureUtc,
+      durationMin: activeDuration,
+      priority,
+    });
+  }, [origin, destination, date, time, activeDuration, mode, priority]);
+
+  const journeyKey = result
+    ? `${result.origin.id}|${result.destination.id}|${result.departureUtc.getTime()}|${result.durationMin}|${mode}`
+    : "";
+  const [seenJourney, setSeenJourney] = useState(journeyKey);
+  if (journeyKey !== seenJourney) {
+    setSeenJourney(journeyKey);
+    setScrub(0);
+    setPlaying(false);
+  }
+
+  useEffect(() => {
+    if (!playing || !result) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const delta = now - last;
+      last = now;
+      setScrub((current) => {
+        const next = current + (delta / 8000) * result.durationMin;
+        if (next >= result.durationMin) {
+          setPlaying(false);
+          return result.durationMin;
+        }
+        return next;
+      });
+      playRef.current = requestAnimationFrame(tick);
+    };
+    playRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (playRef.current) cancelAnimationFrame(playRef.current);
+    };
+  }, [playing, result]);
+
+  const live = result
+    ? sampleAt(result.path, result.departureUtc, result.durationMin, scrub, result.origin.city, result.origin, result.destination)
+    : null;
+
+  function applyCorridor(id: string) {
+    const corridor = POPULAR_CORRIDORS.find((item) => item.id === id);
+    if (!corridor) return;
+    const nextOrigin = getPlace(corridor.originId);
+    const nextDest = getPlace(corridor.destId);
+    if (!nextOrigin || !nextDest) return;
+    setMode(corridor.mode);
+    setOrigin(nextOrigin);
+    setDestination(nextDest);
+    setDurationEdited(false);
+    setPriority("shade");
+  }
+
+  function changeMode(next: TravelMode) {
+    setMode(next);
+    setOrigin((current) => (current ? adaptPlace(current, next) : current));
+    setDestination((current) => (current ? adaptPlace(current, next) : current));
+    setDurationEdited(false);
+  }
+
+  async function shareCard() {
+    if (!result) return;
+    setShareNote("");
+    try {
+      const blob = await renderShareCard(result, priority);
+      const file = new File([blob], "sunseat-window.png", { type: "image/png" });
+      const text = summaryText(result, priority);
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: "SunSeat", text });
+        setShareNote("Share sheet opened.");
+        return;
+      }
+      downloadBlob(blob, "sunseat-window.png");
+      setShareNote("Share card downloaded.");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setShareNote("Could not share just now. Try Download PNG.");
+    }
+  }
+
+  async function downloadCard() {
+    if (!result) return;
+    const blob = await renderShareCard(result, priority);
+    downloadBlob(blob, "sunseat-window.png");
+    setShareNote("PNG saved — 1080 × 1350.");
+  }
+
+  async function copySummary() {
+    if (!result) return;
+    await navigator.clipboard.writeText(summaryText(result, priority));
+    setShareNote("Summary copied for WhatsApp.");
+  }
+
+  return (
+    <div className="page">
+      <header className="hero">
+        <p className="eyebrow">Window seat, solved</p>
+        <h1>SunSeat</h1>
+        <p className="lede">
+          Pick the shaded window, or the side that catches sunrise and sunset. Trains, buses, and flights — worked out from the sun’s real angle along your route.
+        </p>
+        <p className="credit">A Shenick Jain Product</p>
+      </header>
+
+      <div className="mode-switch" role="tablist" aria-label="Travel mode">
+        {MODES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={mode === item.id}
+            className={mode === item.id ? "on" : ""}
+            onClick={() => changeMode(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <section className="presets" aria-label="Popular Indian corridors">
+        {POPULAR_CORRIDORS.map((corridor) => (
+          <button key={corridor.id} type="button" onClick={() => applyCorridor(corridor.id)}>
+            <strong>{corridor.title}</strong>
+            <span>{corridor.detail}</span>
+          </button>
+        ))}
+      </section>
+
+      {result && (
+        <a className="verdict-banner" href="#verdict">
+          <span>Your window</span>
+          <strong>{result.verdict.headline}</strong>
+        </a>
+      )}
+
+      <section className="panel form-panel">
+        <div className="route-row">
+          <PlaceField
+            label="From"
+            mode={mode}
+            value={origin}
+            placeholder="City, station, or airport"
+            onChange={setOrigin}
+          />
+          <button
+            type="button"
+            className="swap"
+            aria-label="Swap origin and destination"
+            onClick={() => {
+              setOrigin(destination);
+              setDestination(origin);
+              setDurationEdited(false);
+            }}
+          >
+            Swap
+          </button>
+          <PlaceField
+            label="To"
+            mode={mode}
+            value={destination}
+            placeholder="City, station, or airport"
+            onChange={setDestination}
+          />
+        </div>
+
+        <div className="when-row">
+          <label>
+            Date
+            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+          </label>
+          <label>
+            Departure
+            <input type="time" value={time} onChange={(event) => setTime(event.target.value)} />
+          </label>
+          <label>
+            Duration (min)
+            <input
+              type="number"
+              min={15}
+              max={1800}
+              step={5}
+              value={activeDuration}
+              onChange={(event) => {
+                setDurationEdited(true);
+                setDurationMin(Math.max(15, Number(event.target.value) || 15));
+              }}
+            />
+          </label>
+        </div>
+        <p className="hint">
+          {origin ? `Times use ${origin.city} local time (${origin.tz.replace("_", " ")}).` : "Choose a route."}{" "}
+          {distanceKm > 0 ? `About ${Math.round(distanceKm)} km · ${formatDuration(activeDuration)}.` : ""}
+          {durationEdited ? " Duration edited." : " Duration estimated from distance."}
+        </p>
+
+        <div className="priority" role="group" aria-label="Seat priority">
+          <button type="button" className={priority === "shade" ? "on" : ""} onClick={() => setPriority("shade")}>
+            Max Shade (Coolest)
+          </button>
+          <button type="button" className={priority === "views" ? "on" : ""} onClick={() => setPriority("views")}>
+            Best Sun Views
+          </button>
+        </div>
+        <p className="note">{modeNote(mode)}</p>
+      </section>
+
+      {!result && (
+        <section className="panel empty">
+          <h2>Choose two different places</h2>
+          <p>Search a city, railway station code, or airport code. Popular corridors above fill this in with one tap.</p>
+        </section>
+      )}
+
+      {result && live && (
+        <div className="results">
+          <section className="verdict panel" id="verdict">
+            <p className="eyebrow">Your window</p>
+            <h2>{result.verdict.headline}</h2>
+            <p>{result.verdict.detail}</p>
+            <div className="bars">
+              <ShadeBar label="Left shade" value={result.leftShadePct} active={result.verdict.side === "left"} />
+              <ShadeBar label="Right shade" value={result.rightShadePct} active={result.verdict.side === "right"} />
+            </div>
+            <div className="stats">
+              <div>
+                <span>Harsh sun, left</span>
+                <strong>{Math.round(result.leftHarshMin)} min</strong>
+              </div>
+              <div>
+                <span>Harsh sun, right</span>
+                <strong>{Math.round(result.rightHarshMin)} min</strong>
+              </div>
+            </div>
+            {result.events.length > 0 ? (
+              <ul className="events">
+                {result.events.map((event) => (
+                  <li key={`${event.kind}-${event.minutes}`}>
+                    <strong>
+                      {event.kind === "sunrise" ? "Sunrise" : "Sunset"} {event.timeLabel}
+                    </strong>
+                    <span>
+                      {event.side === "left" || event.side === "right"
+                        ? `${event.side} window`
+                        : `sun ${event.side}`}{" "}
+                      · near {event.placeLabel}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="hint">No sunrise or sunset falls inside this journey.</p>
+            )}
+          </section>
+
+          <section className="panel cabin-panel">
+            <div className="cabin-head">
+              <div>
+                <p className="eyebrow">Cabin sun view</p>
+                <h2>
+                  {formatClock(live.utc, result.displayTz)}
+                  <span className="place-now">{live.placeLabel}</span>
+                </h2>
+              </div>
+              <p className="live-side">{classLabel(live.klass)}</p>
+            </div>
+            <CabinView mode={mode} sample={live} />
+            <dl className="readout">
+              <div>
+                <dt>Heading</dt>
+                <dd>{Math.round(live.heading)}°</dd>
+              </div>
+              <div>
+                <dt>Sun elevation</dt>
+                <dd>{live.apparentElevation.toFixed(1)}°</dd>
+              </div>
+              <div>
+                <dt>Sun azimuth</dt>
+                <dd>{Math.round(live.azimuth)}°</dd>
+              </div>
+              <div>
+                <dt>Left window</dt>
+                <dd>{live.leftShaded ? "Shaded" : "In sun"}</dd>
+              </div>
+              <div>
+                <dt>Right window</dt>
+                <dd>{live.rightShaded ? "Shaded" : "In sun"}</dd>
+              </div>
+            </dl>
+
+            <div className="timeline">
+              <div className="timeline-controls">
+                <button
+                  type="button"
+                  className="play"
+                  onClick={() => {
+                    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+                    setPlaying((value) => !value);
+                  }}
+                >
+                  {playing ? "Pause" : "Play"}
+                </button>
+                <span>
+                  {formatClock(result.departureUtc, result.displayTz)} →{" "}
+                  {formatClock(new Date(result.departureUtc.getTime() + result.durationMin * 60000), result.displayTz)}
+                </span>
+              </div>
+              <label className="scrub-label" htmlFor="journey-scrub">
+                Journey timeline
+              </label>
+              <input
+                id="journey-scrub"
+                type="range"
+                min={0}
+                max={result.durationMin}
+                step={1}
+                value={Math.round(scrub)}
+                onChange={(event) => {
+                  setPlaying(false);
+                  setScrub(Number(event.target.value));
+                }}
+              />
+              <div className="strips" aria-hidden="true">
+                <Strip result={result} side="left" />
+                <Strip result={result} side="right" />
+              </div>
+              <div className="strip-legend">
+                <span>Left</span>
+                <span>Right</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="panel share-panel">
+            <p className="eyebrow">Share the call</p>
+            <h2>Send the window verdict</h2>
+            <div className="share-actions">
+              <button type="button" className="primary" onClick={() => void shareCard()}>
+                Share
+              </button>
+              <button type="button" onClick={() => void downloadCard()}>
+                Download PNG
+              </button>
+              <button type="button" onClick={() => void copySummary()}>
+                Copy summary
+              </button>
+            </div>
+            {shareNote && <p className="hint">{shareNote}</p>}
+          </section>
+        </div>
+      )}
+
+      <footer>
+        <p>SunSeat — A Shenick Jain Product • Free forever</p>
+        <p>Solar angles use NOAA sun-position equations, computed on your device. No account, no paid API.</p>
+      </footer>
+    </div>
+  );
+}
+
+function ShadeBar({ label, value, active }: { label: string; value: number; active: boolean }) {
+  return (
+    <div className={`shade-bar ${active ? "active" : ""}`}>
+      <div className="shade-bar-label">
+        <span>{label}</span>
+        <strong>{Math.round(value)}%</strong>
+      </div>
+      <div className="track">
+        <div className="fill" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Strip({ result, side }: { result: JourneyResult; side: "left" | "right" }) {
+  return (
+    <div className="strip">
+      {result.samples.map((sample) => {
+        const shaded = side === "left" ? sample.leftShaded : sample.rightShaded;
+        const tone = sample.klass === "night" || sample.klass === "twilight" ? "night" : shaded ? "shade" : "sun";
+        return <span key={`${side}-${sample.minutes}`} className={tone} />;
+      })}
+    </div>
+  );
+}
