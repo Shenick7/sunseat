@@ -206,7 +206,7 @@ describe("section 19 journeys", () => {
 describe("seat maps and planners", () => {
   it("builds train, bus, and flight layouts with a family block", () => {
     expect(layoutsForMode("train").map((item) => item.id)).toEqual(
-      expect.arrayContaining(["sl", "3a", "3e", "2a", "1a", "cc", "ec", "2s", "vb", "shatabdi"]),
+      expect.arrayContaining(["sl", "3a", "3e", "2a", "1a", "cc", "ec", "2s", "vb", "vb-ec", "shatabdi"]),
     );
     expect(layoutsForMode("bus").length).toBeGreaterThanOrEqual(4);
     expect(layoutsForMode("flight").map((item) => item.id)).toEqual(expect.arrayContaining(["a320", "atr", "b787", "b777"]));

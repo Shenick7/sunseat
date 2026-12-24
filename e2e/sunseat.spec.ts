@@ -116,7 +116,7 @@ test.describe("SunSeat playback and core flows", () => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (msg) => {
-      if (msg.type() === "error") errors.push(msg.text());
+      if (msg.type() === "error" && !/429|open-meteo/i.test(msg.text())) errors.push(msg.text());
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
@@ -133,7 +133,7 @@ test.describe("SunSeat playback and core flows", () => {
     await expect(page.locator(".seat-panel")).toContainText(/either direction/i);
     await page.locator(".seat-controls select").nth(1).selectOption("3");
     await expect(page.locator(".seat.fam").first()).toBeVisible();
-    const lastSeat = page.locator(".seat-row").first().locator(".seat").last();
+    const lastSeat = page.locator(".seat").last();
     await expect(lastSeat).toBeVisible();
     const clipped = await lastSeat.evaluate((node) => {
       const rect = node.getBoundingClientRect();
@@ -158,9 +158,111 @@ test.describe("SunSeat playback and core flows", () => {
     await from.fill("NDLS");
     await page.locator(".suggest button").first().click();
     await expect(from).toHaveValue(/NDLS|New Delhi/i);
-    await page.getByPlaceholder("12621, Tamil Nadu Express, 52453").fill("12621");
+    await page.getByPlaceholder("12609, Lalbagh, Tamil Nadu Express").fill("12621");
     await page.getByRole("button", { name: /12621/ }).click();
     await expect(page.locator(".verdict h2")).toBeVisible();
+  });
+});
+
+test.describe("authentic seat maps, train search, recents, and form alignment", () => {
+  test("renders IRCTC 2S, sleeper bays, bus aisle, and flight aisle maps", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Seats" }).click();
+    await page.locator(".seat-controls select").first().selectOption("2s");
+    await expect(page.locator(".seat-panel")).toContainText("1");
+    await expect(page.locator(".seat-panel")).toContainText("WS");
+    await expect(page.locator("[data-aisle='true']").first()).toBeVisible();
+    await expect(page.locator(".coach-map")).not.toContainText(/\b1A\b/);
+    await expect(page.locator(".coach-map")).not.toContainText(/\b1F\b/);
+
+    await page.locator(".seat-controls select").first().selectOption("sl");
+    await expect(page.locator(".sleeper-bay").first()).toContainText("Bay 1");
+    await expect(page.locator(".sleeper-bay").first()).toContainText("LB");
+    await expect(page.locator(".sleeper-bay").first()).toContainText("SL");
+    await expect(page.locator("[data-aisle='true']").first()).toBeVisible();
+
+    await page.locator(".seat-controls select").first().selectOption("2a");
+    await expect(page.locator(".sleeper-bay").first()).toContainText("1");
+    await expect(page.locator(".coach-map")).not.toContainText("MB");
+
+    await page.locator(".seat-controls select").first().selectOption("1a");
+    await expect(page.locator(".seat-panel")).toContainText("Coupe A");
+    await expect(page.locator(".seat-panel")).toContainText("Cabin B");
+
+    await page.getByRole("tab", { name: "Bus" }).click();
+    await page.getByRole("tab", { name: "Seats" }).click();
+    await expect(page.locator("[data-aisle='true']").first()).toBeVisible();
+    await expect(page.locator(".seat-panel")).toContainText("W");
+
+    await page.getByRole("tab", { name: "Flight" }).click();
+    const from = page.locator(".place-field input").nth(0);
+    const to = page.locator(".place-field input").nth(1);
+    await from.fill("MAA");
+    await page.locator(".suggest button").first().click();
+    await to.fill("DEL");
+    await page.locator(".suggest button").first().click();
+    await page.getByRole("tab", { name: "Seats" }).click();
+    await expect(page.locator("[data-aisle='true']").first()).toBeVisible();
+    await expect(page.locator(".seat-panel")).toContainText("1A");
+    await expect(page.locator(".seat-panel")).toContainText("1F");
+  });
+
+  test("auto-fills 12609 and explains unknown train numbers", async ({ page }) => {
+    await page.goto("/");
+    const search = page.getByPlaceholder("12609, Lalbagh, Tamil Nadu Express");
+    await search.fill("12609");
+    await expect(page.getByRole("button", { name: /12609/ })).toBeVisible();
+    await page.getByRole("button", { name: /12609/ }).click();
+    await expect(page.locator(".place-field input").nth(0)).toHaveValue(/MAS|Chennai/i);
+    await expect(page.locator(".place-field input").nth(1)).toHaveValue(/MYS|Mysuru/i);
+    await expect(page.locator(".verdict h2")).toBeVisible();
+
+    await search.fill("99999");
+    await expect(page.locator(".train-miss")).toContainText(/99999/);
+    await expect(page.locator(".train-miss")).toContainText(/offline quick-fill list/i);
+  });
+
+  test("deduplicates recent searches for the same Chennai to Bengaluru route", async ({ page }) => {
+    await page.goto("/");
+    await page.locator(".presets button").filter({ hasText: "Chennai → Bengaluru" }).click();
+    await expect(page.locator(".saved-routes")).toContainText("Recent searches");
+    const chips = page.locator(".saved-routes .chip-row").last().locator("button");
+    await expect(chips.filter({ hasText: "Chennai → Bengaluru" })).toHaveCount(1);
+
+    const from = page.locator(".place-field input").nth(0);
+    const to = page.locator(".place-field input").nth(1);
+    await from.fill("Chennai");
+    await page.locator(".suggest button").first().click();
+    await to.fill("Bengaluru");
+    await page.locator(".suggest button").first().click();
+    await expect(page.locator(".saved-routes .chip-row").last().locator("button").filter({ hasText: "Chennai → Bengaluru" })).toHaveCount(1);
+  });
+
+  test("keeps Date, Departure, and Duration aligned on phone and tablet", async ({ page }) => {
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 820, height: 1180 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/");
+      const date = page.locator('.when-row input[type="date"]');
+      const time = page.locator('.when-row input[type="time"]');
+      const duration = page.locator('.when-row input[type="number"]');
+      const boxes = await Promise.all([date.boundingBox(), time.boundingBox(), duration.boundingBox()]);
+      for (const box of boxes) {
+        expect(box).toBeTruthy();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(Math.abs(boxes[0]!.height - boxes[1]!.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(boxes[1]!.height - boxes[2]!.height)).toBeLessThanOrEqual(1);
+      if (viewport.width >= 768) {
+        expect(Math.abs(boxes[0]!.y - boxes[1]!.y)).toBeLessThanOrEqual(2);
+        expect(Math.abs(boxes[1]!.y - boxes[2]!.y)).toBeLessThanOrEqual(2);
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(overflow).toBe(false);
+    }
   });
 });
 
