@@ -85,8 +85,8 @@ describe("route geometry and confidence", () => {
     for (const [originId, destId, mode] of pairs) {
       const geometry = resolveRouteGeometry(place(originId), place(destId), mode);
       expect(geometry.source, `${originId}-${destId}`).toBe("curated-corridor");
-      expect(geometry.confidence).toBe("High");
-      expect(geometry.label).toBe("Curated corridor geometry · High");
+      expect(geometry.confidence).toBe("Medium");
+      expect(geometry.label).toBe("Curated simplified corridor · Medium");
       expect(geometry.waypoints.length).toBeGreaterThan(0);
     }
   });
@@ -123,7 +123,7 @@ describe("section 19 journeys", () => {
     const outbound = run("station-mas", "station-sbc", "train", "2026-12-24", "08:00", 300);
     const inbound = run("station-sbc", "station-mas", "train", "2026-12-24", "08:00", 300);
     expect(outbound.verdict.side).not.toBe(inbound.verdict.side);
-    expect(run("station-csmt", "station-mao", "train", "2026-12-24", "07:30", 420).routeConfidence).toBe("High");
+    expect(run("station-csmt", "station-mao", "train", "2026-12-24", "07:30", 420).routeConfidence).toBe("Medium");
     expect(run("station-ndls", "station-jp", "train", "2026-06-21", "09:00", 270).samples.length).toBeGreaterThan(5);
     expect(run("station-klk", "station-sml", "train", "2026-12-24", "10:00", 320).distanceKm).toBeGreaterThan(35);
     const overnight = run("station-csmt", "station-mao", "train", "2026-12-24", "22:00", 600);

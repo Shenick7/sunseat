@@ -124,7 +124,7 @@ test.describe("SunSeat playback and core flows", () => {
     await page.locator('input[type="time"]').fill("08:00");
     await expect(page.locator(".verdict-banner")).toBeVisible();
     await expect(page.locator(".verdict h2")).toContainText(/estimated shade from direct sunlight|Night journey|slightly cooler|Catch|brighter side|best sun views/i);
-    await expect(page.locator(".confidence")).toContainText(/Curated corridor geometry|Great-circle|Estimated geodesic/);
+    await expect(page.locator(".confidence")).toContainText(/Curated simplified corridor|Great-circle|Estimated geodesic/);
     await expect(page.getByText("Daylight duration")).toBeVisible();
     await expect(page.getByText("Nighttime duration")).toBeVisible();
     await expect(page.getByText("Direct sunlight", { exact: true })).toBeVisible();

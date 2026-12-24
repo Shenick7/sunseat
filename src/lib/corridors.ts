@@ -497,8 +497,8 @@ export function resolveRouteGeometry(origin: Place, destination: Place, mode: Tr
     return {
       waypoints: orientedVia(match, origin.corridorKey, destination.corridorKey),
       source: "curated-corridor",
-      confidence: "High",
-      label: "Curated corridor geometry · High",
+      confidence: "Medium",
+      label: "Curated simplified corridor · Medium",
       notes: match.notes ?? [
         "Waypoints follow real intermediate towns and junctions on this corridor. Track or highway curves between those points are still simplified.",
       ],
