@@ -17,6 +17,7 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
+  const valueRef = useRef(value);
   const results = searchPlaces(query, mode, 7);
   const valueLabel = value?.label ?? "";
 
@@ -24,6 +25,10 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
     setSeenLabel(valueLabel);
     setQuery(valueLabel);
   }
+
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
 
   useEffect(() => {
     function onDoc(event: MouseEvent) {
@@ -49,6 +54,12 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
         autoComplete="off"
         spellCheck={false}
         onFocus={() => setOpen(true)}
+        onBlur={() => {
+          window.setTimeout(() => {
+            setOpen(false);
+            setQuery(valueRef.current?.label ?? "");
+          }, 120);
+        }}
         onChange={(event) => {
           setQuery(event.target.value);
           setOpen(true);

@@ -225,7 +225,7 @@ button, input { font: inherit; }
   color: var(--muted);
 }
 
-.cabin-head { align-items: flex-start; }
+.cabin-head { align-items: flex-start; flex-wrap: wrap; }
 .live-side { max-width: 42%; }
 
 .verdict h2, .cabin-head h2, .share-panel h2, .empty h2 {
@@ -285,11 +285,13 @@ button, input { font: inherit; }
   font-weight: 700;
   color: #9a5b08;
   text-align: right;
+  max-width: 100%;
 }
 
 .timeline { margin-top: 8px; }
 .timeline input[type="range"] { width: 100%; accent-color: #d4891a; min-height: 44px; }
-.play { padding: 0 16px; font-weight: 700; }
+.play { padding: 0 16px; font-weight: 700; min-width: 88px; }
+.timeline-controls { align-items: center; flex-wrap: wrap; }
 .strips { display: grid; gap: 6px; }
 .strip { display: flex; height: 10px; border-radius: 99px; overflow: hidden; }
 .strip span { flex: 1; }

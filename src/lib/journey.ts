@@ -311,7 +311,7 @@ function buildVerdict(
 }
 
 export function analyzeJourney(input: JourneyInput): JourneyResult {
-  const durationMin = Math.max(15, input.durationMin);
+  const durationMin = Math.min(1800, Math.max(15, input.durationMin));
   const path = buildJourneyPath(input.origin, input.destination, input.mode);
   const displayTz = input.origin.tz;
   const samples: JourneySample[] = [];
