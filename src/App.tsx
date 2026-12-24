@@ -35,7 +35,10 @@ import {
   searchTrains,
   stationPlace,
   trainDbLoaded,
+  trainSegmentTiming,
+  trainStopPlace,
   type TrainRecord,
+  type TrainStop,
 } from "./lib/trains";
 import {
   addDaysIso,
@@ -164,7 +167,12 @@ function SunSeatApp() {
   const [trainDbReady, setTrainDbReady] = useState(trainDbLoaded());
   const [trainDbFailed, setTrainDbFailed] = useState(false);
   const [selectedTrain, setSelectedTrain] = useState<TrainRecord | null>(null);
-  const [trainRoute, setTrainRoute] = useState<Awaited<ReturnType<typeof loadTrainRoute>> | null>(null);
+  const [trainRoute, setTrainRoute] = useState<TrainStop[] | null>(null);
+  const [boardingIndex, setBoardingIndex] = useState(0);
+  const [alightingIndex, setAlightingIndex] = useState(0);
+  const [boardingDayOffset, setBoardingDayOffset] = useState(0);
+  const trainRouteRequest = useRef(0);
+  const [keepDurationForRoute, setKeepDurationForRoute] = useState<string | null>(null);
   const [serviceOpen, setServiceOpen] = useState(false);
   const [serviceActive, setServiceActive] = useState(0);
   const [recent, setRecent] = useState<SavedRoute[]>([]);
@@ -218,8 +226,12 @@ function SunSeatApp() {
   const [seenRoute, setSeenRoute] = useState(routeKey);
   if (routeKey !== seenRoute) {
     setSeenRoute(routeKey);
-    setDurationEdited(false);
-    setDurationDraft(null);
+    // Applying a train/segment sets the real timetable duration for the new
+    // route; only manual route changes fall back to the distance estimate.
+    if (keepDurationForRoute !== routeKey) {
+      setDurationEdited(false);
+      setDurationDraft(null);
+    }
   }
   const activeDuration = clampDuration(
     durationEdited || !origin || !destination ? durationMin : estimateDurationMin(distanceKm, mode),
@@ -377,10 +389,24 @@ function SunSeatApp() {
     const nextOrigin = stationPlace(train.from[0], train.from[1]) ?? getPlace(`station-${(train.from[0] ?? "").toLowerCase()}`);
     const nextDest = stationPlace(train.to[0], train.to[1]) ?? getPlace(`station-${(train.to[0] ?? "").toLowerCase()}`);
     if (!nextOrigin || !nextDest) return;
+    setKeepDurationForRoute(`${nextOrigin.id}|${nextDest.id}|train`);
     setOrigin(nextOrigin);
     setDestination(nextDest);
     setSelectedTrain(train);
     setTrainRoute(null);
+    setBoardingIndex(0);
+    setAlightingIndex(0);
+    setBoardingDayOffset(0);
+    const request = ++trainRouteRequest.current;
+    loadTrainRoute(train)
+      .then((route) => {
+        if (trainRouteRequest.current !== request) return;
+        setTrainRoute(route);
+        if (route.length >= 2) setAlightingIndex(route.length - 1);
+      })
+      .catch(() => {
+        if (trainRouteRequest.current === request) setTrainRoute([]);
+      });
     if (train.src === 0 && train.dep) {
       // Official Trains at a Glance 2026 timetable: auto-fill real times.
       setTime(train.dep);
@@ -396,10 +422,50 @@ function SunSeatApp() {
     setServiceOpen(false);
   }
 
+  function clearSelectedTrain() {
+    trainRouteRequest.current += 1;
+    setSelectedTrain(null);
+    setTrainRoute(null);
+    setBoardingIndex(0);
+    setAlightingIndex(0);
+    setBoardingDayOffset(0);
+  }
+
+  function applyTrainSegment(route: TrainStop[], nextBoarding: number, nextAlighting: number) {
+    if (!selectedTrain || nextAlighting <= nextBoarding) return;
+    const boardingPlace = trainStopPlace(route[nextBoarding]);
+    const alightingPlace = trainStopPlace(route[nextAlighting]);
+    if (!boardingPlace || !alightingPlace) return;
+    setBoardingIndex(nextBoarding);
+    setAlightingIndex(nextAlighting);
+    setKeepDurationForRoute(`${boardingPlace.id}|${alightingPlace.id}|train`);
+    setOrigin(boardingPlace);
+    setDestination(alightingPlace);
+    if (selectedTrain.src === 0) {
+      // Official timetable: segment departure, duration and boarding date
+      // all come from the real stops, so shade covers only this segment.
+      const timing = trainSegmentTiming(route, nextBoarding, nextAlighting);
+      if (timing) {
+        setTime(timing.dep);
+        setDurationMin(clampDuration(timing.durationMin));
+        setDurationEdited(true);
+        setDurationDraft(null);
+        if (timing.boardingDayOffset !== boardingDayOffset) {
+          setDate((current) => addDaysIso(current, timing.boardingDayOffset - boardingDayOffset));
+          setBoardingDayOffset(timing.boardingDayOffset);
+        }
+      }
+    } else {
+      // Archived route only: places change, times still come from the ticket.
+      setDurationEdited(false);
+    }
+  }
+
   function applySaved(route: SavedRoute) {
     const nextOrigin = getPlace(route.originId);
     const nextDest = getPlace(route.destId);
     if (!nextOrigin || !nextDest) return;
+    clearSelectedTrain();
     setMode(route.mode);
     setOrigin(nextOrigin);
     setDestination(nextDest);
@@ -412,6 +478,7 @@ function SunSeatApp() {
     const nextOrigin = getPlace(corridor.originId);
     const nextDest = getPlace(corridor.destId);
     if (!nextOrigin || !nextDest) return;
+    clearSelectedTrain();
     setMode(corridor.mode);
     setOrigin(nextOrigin);
     setDestination(nextDest);
@@ -420,6 +487,7 @@ function SunSeatApp() {
   }
 
   function changeMode(next: TravelMode) {
+    clearSelectedTrain();
     setMode(next);
     setOrigin((current) => (current ? adaptPlace(current, next) : current));
     setDestination((current) => (current ? adaptPlace(current, next) : current));
@@ -661,8 +729,71 @@ function SunSeatApp() {
                   {selectedTrain.classes?.length ? ` · ${selectedTrain.classes.join(" ")}` : ""}
                 </p>
                 <p>{selectedTrain.src === 0 ? t("trainSourceTag") : t("trainSourceArchived")}</p>
-                {runsOn(selectedTrain, date) === false && <p className="train-miss">{t("trainNotRunning")}</p>}
-                {trainRoute ? (
+                {runsOn(selectedTrain, addDaysIso(date, -boardingDayOffset)) === false && (
+                  <p className="train-miss">{t("trainNotRunning")}</p>
+                )}
+                {trainRoute === null && <p role="status">{t("trainRouteLoading")}</p>}
+                {trainRoute && trainRoute.length >= 2 && (
+                  <div className="train-segment">
+                    <label>
+                      {t("trainBoarding")}
+                      <select
+                        aria-label={t("trainBoarding")}
+                        value={boardingIndex}
+                        onChange={(event) =>
+                          applyTrainSegment(trainRoute, Number(event.target.value), alightingIndex)
+                        }
+                      >
+                        {trainRoute.map((stop, i) => (
+                          <option key={i} value={i} disabled={i >= alightingIndex || !trainStopPlace(stop)}>
+                            {stop.name}
+                            {stop.code ? ` (${stop.code})` : ""}
+                            {stop.dep ?? stop.arr ? ` · ${stop.dep ?? stop.arr}` : ""}
+                            {stop.day && stop.day > 1 ? ` · day ${stop.day}` : ""}
+                            {!trainStopPlace(stop) ? ` · ${t("trainStopNoCoords")}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {t("trainAlighting")}
+                      <select
+                        aria-label={t("trainAlighting")}
+                        value={alightingIndex}
+                        onChange={(event) =>
+                          applyTrainSegment(trainRoute, boardingIndex, Number(event.target.value))
+                        }
+                      >
+                        {trainRoute.map((stop, i) => (
+                          <option key={i} value={i} disabled={i <= boardingIndex || !trainStopPlace(stop)}>
+                            {stop.name}
+                            {stop.code ? ` (${stop.code})` : ""}
+                            {stop.arr ?? stop.dep ? ` · ${stop.arr ?? stop.dep}` : ""}
+                            {stop.day && stop.day > 1 ? ` · day ${stop.day}` : ""}
+                            {!trainStopPlace(stop) ? ` · ${t("trainStopNoCoords")}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p>{t("trainSegmentNote")}</p>
+                    {selectedTrain.src === 0 &&
+                      (() => {
+                        const timing = trainSegmentTiming(trainRoute, boardingIndex, alightingIndex);
+                        return timing ? (
+                          <p>
+                            {t("trainSegmentSummary", {
+                              from: trainRoute[boardingIndex].name,
+                              dep: timing.dep,
+                              to: trainRoute[alightingIndex].name,
+                              arr: timing.arr,
+                              duration: formatDuration(timing.durationMin, locale),
+                            })}
+                          </p>
+                        ) : null;
+                      })()}
+                  </div>
+                )}
+                {trainRoute && trainRoute.length >= 2 ? (
                   <ol className="train-route">
                     {trainRoute.map((stop, i) => (
                       <li key={i}>
@@ -672,14 +803,7 @@ function SunSeatApp() {
                       </li>
                     ))}
                   </ol>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => loadTrainRoute(selectedTrain).then(setTrainRoute).catch(() => setTrainRoute([]))}
-                  >
-                    {t("trainShowRoute", { count: selectedTrain.halts })}
-                  </button>
-                )}
+) : null}
               </div>
             )}
           </div>
@@ -691,13 +815,17 @@ function SunSeatApp() {
             mode={mode}
             value={origin}
             placeholder={t("placePlaceholder")}
-            onChange={setOrigin}
+            onChange={(place) => {
+              clearSelectedTrain();
+              setOrigin(place);
+            }}
           />
           <button
             type="button"
             className="swap"
             aria-label={t("swapAria")}
             onClick={() => {
+              clearSelectedTrain();
               setOrigin(destination);
               setDestination(origin);
               setDurationEdited(false);
@@ -710,7 +838,10 @@ function SunSeatApp() {
             mode={mode}
             value={destination}
             placeholder={t("placePlaceholder")}
-            onChange={setDestination}
+            onChange={(place) => {
+              clearSelectedTrain();
+              setDestination(place);
+            }}
           />
         </div>
 
@@ -758,6 +889,7 @@ function SunSeatApp() {
           <button
             type="button"
             onClick={() => {
+              clearSelectedTrain();
               setOrigin(destination);
               setDestination(origin);
               setDurationEdited(false);

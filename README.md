@@ -26,7 +26,9 @@ Search covers **7,058 real train numbers** — no invented trains or times:
   Railway Board timetable, effective 2026; main halts, running days, classes),
   via the parsed `tag2026` dataset in
   [shubhamyadav8901/railways-mcp](https://github.com/shubhamyadav8901/railways-mcp)
-  (Apache-2.0). Departure/arrival/duration auto-fill from this source.
+  (Apache-2.0). Departure/arrival/duration auto-fill from this source. Pick your boarding
+  and alighting stops from the real route — shade is then calculated for
+  that segment only, with its own departure time, duration and boarding date.
 - **3,572 more numbers** from the archived [datameet/railways](https://github.com/datameet/railways)
   dataset (~2016, CC0), labelled "archived 2016" in the app: route reference
   only, times are never auto-filled from it.

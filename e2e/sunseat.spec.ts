@@ -219,6 +219,18 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
     await expect(page.locator("input[type='time']")).toHaveValue("22:00");
     await expect(page.locator(".train-selected")).toContainText(/Trains at a Glance 2026/);
 
+    // Boarding/alighting picker: shade segment Vijayawada -> Nagpur only.
+    const dateBefore = await page.locator("input[type='date']").inputValue();
+    await page.getByLabel("Boarding station").selectOption("1");
+    await page.getByLabel("Alighting station").selectOption("5");
+    await expect(page.locator(".place-field input").nth(0)).toHaveValue(/BZA|Vijayawada/i);
+    await expect(page.locator(".place-field input").nth(1)).toHaveValue(/NGP|Nagpur/i);
+    await expect(page.locator("input[type='time']")).toHaveValue("03:50");
+    await expect(page.locator("input[type='number']")).toHaveValue("595");
+    await expect(page.locator(".train-segment")).toContainText(/boarding-to-alighting segment only/i);
+    const dateAfter = await page.locator("input[type='date']").inputValue();
+    expect(new Date(`${dateAfter}T00:00:00Z`).getTime() - new Date(`${dateBefore}T00:00:00Z`).getTime()).toBe(86400000);
+
     await search.fill("99999");
     await expect(page.locator(".train-miss")).toContainText(/99999/);
     await expect(page.locator(".train-miss")).toContainText(/real train database/i);

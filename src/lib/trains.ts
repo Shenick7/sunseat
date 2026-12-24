@@ -38,6 +38,25 @@ interface TrainDb {
 let db: TrainDb | null = null;
 let loading: Promise<TrainDb> | null = null;
 let stationByCode = new Map<string, TrainDb["stations"][number]>();
+let stationByName = new Map<string, TrainDb["stations"][number] | null>();
+
+function indexStations(stations: TrainDb["stations"]): void {
+  stationByCode = new Map(stations.map((s) => [s[0], s]));
+  stationByName = new Map();
+  for (const station of stations) {
+    const key = station[1].trim().toLowerCase();
+    const existing = stationByName.get(key);
+    if (existing === undefined) {
+      stationByName.set(key, station);
+    } else if (existing !== null) {
+      // Duplicate names are usable only when they are the same place
+      // (e.g. Dadar DR/DDR); otherwise a wrong coordinate is worse than none.
+      const samePlace = Math.abs(existing[2] - station[2]) < 0.02 && Math.abs(existing[3] - station[3]) < 0.02;
+      if (!samePlace) stationByName.set(key, null);
+    }
+  }
+  for (const [key, value] of stationByName) if (!value) stationByName.delete(key);
+}
 
 export function trainDbLoaded(): boolean {
   return db !== null;
@@ -59,7 +78,7 @@ export function loadTrainDb(): Promise<TrainDb> {
   ]).then(([index, ...chunks]) => ({ ...index, trains: chunks.flat() }))
     .then((data) => {
       db = data;
-      stationByCode = new Map(data.stations.map((s) => [s[0], s]));
+      indexStations(data.stations);
       return data;
     })
     .catch((error) => {
@@ -73,7 +92,7 @@ export function loadTrainDb(): Promise<TrainDb> {
 export function setTrainDbForTest(data: TrainDb | null): void {
   db = data;
   loading = null;
-  stationByCode = new Map((data?.stations ?? []).map((s) => [s[0], s]));
+  indexStations(data?.stations ?? []);
 }
 
 export function trainDbMeta(): TrainDbMeta | null {
@@ -85,7 +104,9 @@ export function knownTrainCount(): number {
 }
 
 export function stationPlace(code: string | null, fallbackName: string): Place | null {
-  const station = code ? stationByCode.get(code) : undefined;
+  const station =
+    (code ? stationByCode.get(code) : undefined) ??
+    stationByName.get(fallbackName.trim().toLowerCase()) ?? undefined;
   if (!station) return null;
   const [stationCode, name, lat, lon, state] = station;
   return {
@@ -162,10 +183,104 @@ export function isUnknownTrainNumber(query: string, mode: TravelMode): boolean {
   return !db.trains.some((train) => train.n === q.padStart(5, "0") || train.n === q);
 }
 
+export interface TrainStop {
+  code: string | null;
+  name: string;
+  arr: string | null;
+  dep: string | null;
+  day: number | null;
+}
+
+export interface TrainSegmentTiming {
+  dep: string;
+  arr: string;
+  durationMin: number;
+  /** Days after the train's origin-departure date that boarding falls on. */
+  boardingDayOffset: number;
+}
+
+function clockMinutes(value: string | null): number | null {
+  const match = value ? /^(\d{1,2}):(\d{2})$/.exec(value) : null;
+  if (!match) return null;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  return minutes < 1440 ? minutes : null;
+}
+
+/**
+ * Absolute timetable minutes for each stop. Explicit day numbers win;
+ * stops without one (common in Trains at a Glance) roll to the next day
+ * when their clock time goes backwards. Null when a stop has no time.
+ */
+export function stopAbsoluteMinutes(route: TrainStop[]): (number | null)[] {
+  const absolute: (number | null)[] = [];
+  let previous: number | null = null;
+  for (const stop of route) {
+    const clock = clockMinutes(stop.dep ?? stop.arr);
+    if (clock === null) {
+      absolute.push(null);
+      continue;
+    }
+    let value: number;
+    if (stop.day && stop.day >= 1) {
+      value = (stop.day - 1) * 1440 + clock;
+      // A boarding departure can be after midnight while its arrival was
+      // dated the previous day; never let the sequence go backwards.
+      if (previous !== null && value < previous && previous - value > 720) value += 1440;
+    } else if (previous === null) {
+      value = clock;
+    } else {
+      value = Math.floor(previous / 1440) * 1440 + clock;
+      if (value < previous) value += 1440;
+    }
+    absolute.push(value);
+    previous = value;
+  }
+  return absolute;
+}
+
+/** Real timetable timing for boarding at one stop and alighting at a later one. */
+export function trainSegmentTiming(
+  route: TrainStop[],
+  boardingIndex: number,
+  alightingIndex: number,
+): TrainSegmentTiming | null {
+  if (boardingIndex < 0 || alightingIndex <= boardingIndex || alightingIndex >= route.length) return null;
+  const boarding = route[boardingIndex];
+  const alighting = route[alightingIndex];
+  const dep = boarding.dep ?? boarding.arr;
+  const arr = alighting.arr ?? alighting.dep;
+  if (!dep || !arr) return null;
+  const absolute = stopAbsoluteMinutes(route);
+  const start = absolute[boardingIndex];
+  const first = absolute.find((value) => value !== null) ?? null;
+  const alightingAbsolute = absolute[alightingIndex];
+  const arrClock = clockMinutes(arr);
+  const depClock = clockMinutes(alighting.dep);
+  if (start === null || first === null || alightingAbsolute === null || arrClock === null) return null;
+  // The sequence above is anchored on departure clocks; step back from the
+  // alighting departure to its arrival (handles arrival before midnight,
+  // departure after).
+  const end =
+    depClock === null
+      ? alightingAbsolute
+      : alightingAbsolute - ((depClock - arrClock + 1440) % 1440);
+  const durationMin = end - start;
+  if (durationMin <= 0 || durationMin > 4320) return null;
+  return {
+    dep,
+    arr,
+    durationMin,
+    boardingDayOffset: Math.floor(start / 1440) - Math.floor(first / 1440),
+  };
+}
+
+/** Place for a route stop, or null when its coordinates are not in the database. */
+export function trainStopPlace(stop: TrainStop): Place | null {
+  return stationPlace(stop.code, stop.name);
+}
+
 /** Route stops for one train, fetched on demand from trains-routes.json. */
-export async function loadTrainRoute(
-  train: TrainRecord,
-): Promise<{ code: string | null; name: string; arr: string | null; dep: string | null; day: number | null }[]> {
+export async function loadTrainRoute(train: TrainRecord): Promise<TrainStop[]> {
   const response = await fetch(`/data/trains-routes-${train.n.slice(0, 2)}.json`);
   if (!response.ok) throw new Error(`trains-routes ${response.status}`);
   const routes = (await response.json()) as Record<string, string>;
