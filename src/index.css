@@ -542,7 +542,7 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   padding: 10px 12px;
   gap: 2px;
 }
-.compare-row.best { border-color: #1f6b4a; background: #eef4f1; }
+.compare-row.best { border-color: #1f6b4a; background: color-mix(in srgb, #1f6b4a 14%, var(--panel, transparent)); }
 .return-card {
   margin-top: 10px;
   padding: 12px;

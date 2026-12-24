@@ -41,6 +41,10 @@ export function SunCompass() {
   }, [manual]);
 
   async function start() {
+    setManual(false);
+    // iOS requires the orientation permission inside the tap gesture.
+    const req = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
+    if (typeof req === "function") { try { await req(); } catch { /* handled below */ } }
     if (!navigator.geolocation) {
       setStatus("need-location");
       setManual(true);
@@ -73,8 +77,11 @@ export function SunCompass() {
             });
         }
         window.setTimeout(() => {
-          setStatus((current) => (current === "ready" || current === "denied" ? current : "nosensor"));
-          setManual(true);
+          setStatus((current) => {
+            if (current === "ready" || current === "denied") return current;
+            setManual(true);
+            return "nosensor";
+          });
         }, 1200);
       },
       () => {
