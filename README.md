@@ -18,6 +18,27 @@ It tells travellers which window seat — Left or Right — to book for shade, s
 - Light/dark theme, English / हिन्दी / தமிழ், and an offline-first PWA shell
 - Share card PNG, Web Share, WhatsApp summary, and a URL that restores the exact trip
 
+## Train database (real data)
+
+Search covers **7,058 real train numbers** — no invented trains or times:
+
+- **3,486 numbers** from Indian Railways *Trains at a Glance 2026* (official
+  Railway Board timetable, effective 2026; main halts, running days, classes),
+  via the parsed `tag2026` dataset in
+  [shubhamyadav8901/railways-mcp](https://github.com/shubhamyadav8901/railways-mcp)
+  (Apache-2.0). Departure/arrival/duration auto-fill from this source.
+- **3,572 more numbers** from the archived [datameet/railways](https://github.com/datameet/railways)
+  dataset (~2016, CC0), labelled "archived 2016" in the app: route reference
+  only, times are never auto-filled from it.
+
+Indian Railways publishes no free complete current timetable for every
+suburban/passenger service, so some numbers will not be found — the app says
+so and lets you enter stations/time manually. Always confirm on NTES/IRCTC.
+
+Rebuild the database with `python3 scripts/update-trains.py`
+(writes `public/data/trains-index.json` + `trains-routes.json`, lazy-loaded
+by the app, not part of the JS bundle).
+
 ## Scripts
 
 ```bash

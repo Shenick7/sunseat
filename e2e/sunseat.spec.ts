@@ -207,7 +207,7 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
     await expect(page.locator(".seat-panel")).toContainText("1F");
   });
 
-  test("route-preset fills 12621 and explains unknown train numbers", async ({ page }) => {
+  test("real database auto-fills 12621 official time and explains unknown train numbers", async ({ page }) => {
     await page.goto("/");
     const search = page.getByPlaceholder("12621, Lalbagh, Tamil Nadu Express");
     await search.fill("12621");
@@ -216,10 +216,12 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
     await expect(page.locator(".place-field input").nth(0)).toHaveValue(/MAS|Chennai/i);
     await expect(page.locator(".place-field input").nth(1)).toHaveValue(/NDLS|New Delhi/i);
     await expect(page.locator(".verdict h2")).toBeVisible();
+    await expect(page.locator("input[type='time']")).toHaveValue("22:00");
+    await expect(page.locator(".train-selected")).toContainText(/Trains at a Glance 2026/);
 
     await search.fill("99999");
     await expect(page.locator(".train-miss")).toContainText(/99999/);
-    await expect(page.locator(".train-miss")).toContainText(/offline quick-fill list/i);
+    await expect(page.locator(".train-miss")).toContainText(/real train database/i);
   });
 
   test("deduplicates recent searches for the same Chennai to Bengaluru route", async ({ page }) => {

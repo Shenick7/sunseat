@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
 import { resolveRouteGeometry } from "./corridors";
 import { headingAlongPath } from "./geo";
 import { analyzeJourney, buildJourneyPath } from "./journey";
 import { applyDelayMinutes, compareDepartureTimes, planMultiLeg, planReturnJourney } from "./planner";
 import { getPlace, searchPlaces } from "./places";
 import { defaultLayoutId, layoutsForMode, recommendSeats } from "./seats";
-import { searchServices } from "./trains";
+import { searchTrains, setTrainDbForTest } from "./trains";
+
+beforeAll(() => setTrainDbForTest({ ...JSON.parse(readFileSync("public/data/trains-index.json", "utf8")), trains: "0123456789".split("").flatMap((d) => JSON.parse(readFileSync(`public/data/trains-${d}.json`, "utf8"))) }));
 import { zonedTimeToUtc } from "./time";
 import type { Place, TravelMode } from "./types";
 
@@ -61,9 +64,9 @@ describe("search coverage", () => {
   });
 
   it("finds popular train numbers and names", () => {
-    expect(searchServices("12621", "train")[0]?.name).toMatch(/Tamil Nadu/i);
-    expect(searchServices("Mandovi", "train")[0]?.code).toBe("10103");
-    expect(searchServices("52453", "train")[0]?.destId).toBe("station-sml");
+    expect(searchTrains("12621")[0]?.name).toMatch(/Tamil Nadu/i);
+    expect(searchTrains("Mandovi")[0]?.n).toBe("10103");
+    expect(searchTrains("52453")[0]?.to[0]).toBe("SML");
   });
 });
 

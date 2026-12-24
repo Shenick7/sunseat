@@ -653,3 +653,8 @@ footer p { margin: 0 0 6px; font-size: 14px; }
   .stats.triple { display: grid; grid-template-columns: 1fr 1fr 1fr; }
   .readout { grid-template-columns: repeat(5, 1fr); }
 }
+
+.train-selected { margin-top: 0.5rem; }
+.train-selected p { margin: 0.25rem 0; }
+.train-route { max-height: 16rem; overflow: auto; margin: 0.5rem 0 0; padding-left: 1.4rem; text-align: left; }
+.train-route li { padding: 0.15rem 0; }

@@ -1,4 +1,4 @@
-const CACHE = "sunseat-shell-v5";
+const CACHE = "sunseat-shell-v6";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
 
 self.addEventListener("install", (event) => {

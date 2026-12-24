@@ -1,25 +1,48 @@
-import { describe, expect, it } from "vitest";
-import { getPlace, searchPlaces } from "./places";
-import { isUnknownTrainNumber, KNOWN_SERVICES, knownTrainCount, searchServices } from "./trains";
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import { searchPlaces } from "./places";
+import {
+  daysLabel,
+  isUnknownTrainNumber,
+  knownTrainCount,
+  runsOn,
+  searchTrains,
+  setTrainDbForTest,
+  stationPlace,
+} from "./trains";
 
-describe("expanded train directory", () => {
-  it("includes at least 60 verified trains and finds 12621", () => {
-    expect(knownTrainCount()).toBeGreaterThanOrEqual(60);
-    const hit = searchServices("12621", "train")[0];
-    expect(hit?.code).toBe("12621");
-    expect(hit?.originId).toBe("station-mas");
-    expect(hit?.destId).toBe("station-ndls");
-    expect(hit?.name).toMatch(/Tamil Nadu/i);
-    expect(searchServices("Lalbagh", "train")[0]?.code).toMatch(/1260[78]/);
-    expect(searchServices("12621", "train")[0]?.name).toMatch(/Tamil Nadu/i);
+beforeAll(() => {
+  setTrainDbForTest({ ...JSON.parse(readFileSync("public/data/trains-index.json", "utf8")), trains: "0123456789".split("").flatMap((d) => JSON.parse(readFileSync(`public/data/trains-${d}.json`, "utf8"))) });
+});
+
+describe("real train database", () => {
+  it("contains thousands of real train numbers, official first", () => {
+    expect(knownTrainCount()).toBeGreaterThan(7000);
+    const hit = searchTrains("12621")[0];
+    expect(hit?.n).toBe("12621");
+    expect(hit?.src).toBe(0); // Trains at a Glance 2026
+    expect(hit?.from[0]).toBe("MAS");
+    expect(hit?.to[0]).toBe("NDLS");
+    expect(hit?.dep).toBe("22:00");
+    expect(hit?.arr).toBe("06:30");
+    expect(hit?.dur).toBe(1950);
+    expect(daysLabel(hit!)).toBe("Daily");
+    expect(searchTrains("Lalbagh")[0]?.n).toMatch(/1260[78]/);
+    expect(searchTrains("20607")[0]?.dep).toBe("05:50"); // not the old invented 13:05
   });
 
-  it("resolves every curated train to real stations", () => {
-    for (const service of KNOWN_SERVICES) {
-      expect(getPlace(service.originId), service.code).toBeTruthy();
-      expect(getPlace(service.destId), service.code).toBeTruthy();
-      expect(service.departureTime).toMatch(/^\d{2}:\d{2}$/);
+  it("resolves origin/destination to real station coordinates", () => {
+    for (const n of ["12621", "12951", "20607", "52451"]) {
+      const train = searchTrains(n)[0]!;
+      expect(stationPlace(train.from[0], train.from[1]), n).toBeTruthy();
+      expect(stationPlace(train.to[0], train.to[1]), n).toBeTruthy();
     }
+  });
+
+  it("knows running days", () => {
+    const vb = searchTrains("20607")[0]!; // except Wednesday
+    expect(runsOn(vb, "2026-12-23")).toBe(false); // Wednesday
+    expect(runsOn(vb, "2026-12-24")).toBe(true); // Thursday
   });
 
   it("finds required station codes", () => {
@@ -28,7 +51,7 @@ describe("expanded train directory", () => {
     }
   });
 
-  it("flags unknown 4-5 digit train numbers instead of failing silently", () => {
+  it("flags unknown train numbers instead of failing silently", () => {
     expect(isUnknownTrainNumber("99999", "train")).toBe(true);
     expect(isUnknownTrainNumber("12621", "train")).toBe(false);
     expect(isUnknownTrainNumber("Lalbagh", "train")).toBe(false);

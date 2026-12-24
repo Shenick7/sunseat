@@ -25,7 +25,18 @@ import {
   type SavedRoute,
 } from "./lib/storage";
 import { applyTheme, readThemePreference, writeThemePreference, type ThemePreference } from "./lib/theme";
-import { isUnknownTrainNumber, searchServices, type KnownService } from "./lib/trains";
+import {
+  daysLabel,
+  isUnknownTrainNumber,
+  knownTrainCount,
+  loadTrainDb,
+  loadTrainRoute,
+  runsOn,
+  searchTrains,
+  stationPlace,
+  trainDbLoaded,
+  type TrainRecord,
+} from "./lib/trains";
 import {
   addDaysIso,
   formatClock,
@@ -150,6 +161,10 @@ function SunSeatApp() {
   const [shareNote, setShareNote] = useState("");
   const [tab, setTab] = useState<ResultTab>("verdict");
   const [serviceQuery, setServiceQuery] = useState("");
+  const [trainDbReady, setTrainDbReady] = useState(trainDbLoaded());
+  const [trainDbFailed, setTrainDbFailed] = useState(false);
+  const [selectedTrain, setSelectedTrain] = useState<TrainRecord | null>(null);
+  const [trainRoute, setTrainRoute] = useState<Awaited<ReturnType<typeof loadTrainRoute>> | null>(null);
   const [serviceOpen, setServiceOpen] = useState(false);
   const [serviceActive, setServiceActive] = useState(0);
   const [recent, setRecent] = useState<SavedRoute[]>([]);
@@ -337,7 +352,16 @@ function SunSeatApp() {
       )
     : null;
 
-  const serviceHits = searchServices(serviceQuery, mode);
+  useEffect(() => {
+    if (mode !== "train" || trainDbReady) return;
+    let cancelled = false;
+    loadTrainDb()
+      .then(() => { if (!cancelled) setTrainDbReady(true); })
+      .catch(() => { if (!cancelled) setTrainDbFailed(true); });
+    return () => { cancelled = true; };
+  }, [mode, trainDbReady]);
+
+  const serviceHits = mode === "train" && trainDbReady ? searchTrains(serviceQuery) : [];
   const unknownTrain = isUnknownTrainNumber(serviceQuery, mode);
   const localized = result ? localizedVerdict(result, priority, t) : null;
   const weatherSummary =
@@ -349,16 +373,26 @@ function SunSeatApp() {
         )
       : null;
 
-  function applyTrain(service: KnownService) {
-    const nextOrigin = getPlace(service.originId);
-    const nextDest = getPlace(service.destId);
+  function applyTrain(train: TrainRecord) {
+    const nextOrigin = stationPlace(train.from[0], train.from[1]) ?? getPlace(`station-${(train.from[0] ?? "").toLowerCase()}`);
+    const nextDest = stationPlace(train.to[0], train.to[1]) ?? getPlace(`station-${(train.to[0] ?? "").toLowerCase()}`);
     if (!nextOrigin || !nextDest) return;
     setOrigin(nextOrigin);
     setDestination(nextDest);
-    // Route preset only: stored times/durations are not a live timetable,
-    // so never overwrite the user's departure time or duration with them.
-    setDurationEdited(false);
-    setServiceQuery(`${service.code} · ${service.name}`);
+    setSelectedTrain(train);
+    setTrainRoute(null);
+    if (train.src === 0 && train.dep) {
+      // Official Trains at a Glance 2026 timetable: auto-fill real times.
+      setTime(train.dep);
+      if (train.dur) {
+        setDurationMin(clampDuration(train.dur));
+        setDurationEdited(true);
+      } else setDurationEdited(false);
+    } else {
+      // Archived 2016 supplement: route only, times come from the ticket.
+      setDurationEdited(false);
+    }
+    setServiceQuery(`${train.n} · ${train.name}`);
     setServiceOpen(false);
   }
 
@@ -582,7 +616,7 @@ function SunSeatApp() {
             {serviceOpen && serviceHits.length > 0 && (
               <ul className="suggest static" id="train-search-list" role="listbox" aria-label={t("trainSearchAria")}>
                 {serviceHits.map((service, index) => (
-                  <li key={service.id}>
+                  <li key={`${service.n}-${service.src}-${service.valid?.from ?? ""}`}>
                     <button
                       type="button"
                       className={index === serviceActive ? "active" : ""}
@@ -590,9 +624,14 @@ function SunSeatApp() {
                       onClick={() => applyTrain(service)}
                     >
                       <strong>
-                        {service.code} · {service.name}
+                        {service.n} · {service.name}
                       </strong>
-                      <span>{t("typicalSchedule")}</span>
+                      <span>
+                        {service.from[1]} → {service.to[1]}
+                        {service.src === 0 && service.dep ? ` · ${service.dep}` : ""}
+                        {daysLabel(service) ? ` · ${daysLabel(service)}` : ""}
+                        {service.src === 1 ? ` · ${t("trainArchived")}` : ""}
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -602,6 +641,46 @@ function SunSeatApp() {
               <p className="hint train-miss" role="status">
                 {t("unknownTrain", { code: serviceQuery.trim() })}
               </p>
+            )}
+            {!trainDbReady && !trainDbFailed && <p className="hint" role="status">{t("trainDbLoading")}</p>}
+            {trainDbFailed && <p className="hint train-miss" role="status">{t("trainDbFailed")}</p>}
+            {trainDbReady && (
+              <p className="hint">
+                {t("trainDbCount", { count: knownTrainCount().toLocaleString("en-IN") })}
+              </p>
+            )}
+            {selectedTrain && (
+              <div className="hint train-selected" role="status">
+                <p>
+                  <strong>{selectedTrain.n} · {selectedTrain.name}</strong>
+                  {" · "}{selectedTrain.from[1]} → {selectedTrain.to[1]}
+                  {selectedTrain.src === 0 && selectedTrain.dep
+                    ? ` · ${t("trainDepArr", { dep: selectedTrain.dep, arr: selectedTrain.arr ?? "—" })}`
+                    : ""}
+                  {daysLabel(selectedTrain) ? ` · ${daysLabel(selectedTrain)}` : ""}
+                  {selectedTrain.classes?.length ? ` · ${selectedTrain.classes.join(" ")}` : ""}
+                </p>
+                <p>{selectedTrain.src === 0 ? t("trainSourceTag") : t("trainSourceArchived")}</p>
+                {runsOn(selectedTrain, date) === false && <p className="train-miss">{t("trainNotRunning")}</p>}
+                {trainRoute ? (
+                  <ol className="train-route">
+                    {trainRoute.map((stop, i) => (
+                      <li key={i}>
+                        {stop.name}{stop.code ? ` (${stop.code})` : ""}
+                        {stop.arr ? ` · arr ${stop.arr}` : ""}{stop.dep ? ` · dep ${stop.dep}` : ""}
+                        {stop.day && stop.day > 1 ? ` · day ${stop.day}` : ""}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => loadTrainRoute(selectedTrain).then(setTrainRoute).catch(() => setTrainRoute([]))}
+                  >
+                    {t("trainShowRoute", { count: selectedTrain.halts })}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
