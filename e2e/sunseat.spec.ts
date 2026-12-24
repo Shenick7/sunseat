@@ -4,7 +4,7 @@ import fs from "node:fs";
 test.describe("SunSeat playback and core flows", () => {
   test("plays, pauses, scrub-pauses, and restarts from the end", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "SunSeat" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "SunSeat", exact: true })).toBeVisible();
     await page.locator('input[type="date"]').fill("2026-12-24");
     await page.locator('input[type="time"]').fill("08:00");
 
@@ -53,10 +53,10 @@ test.describe("SunSeat playback and core flows", () => {
   test("switches modes, swaps, applies presets, and downloads a PNG", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Bus" }).click();
-    await expect(page.locator(".note")).toContainText("front of the bus");
+    await expect(page.locator(".form-panel .note")).toContainText("front of the bus");
 
     await page.getByRole("tab", { name: "Flight" }).click();
-    await expect(page.locator(".note")).toContainText("Window A");
+    await expect(page.locator(".form-panel .note")).toContainText("Window A");
     await expect(page.locator(".cabin-stage svg")).toContainText("A");
     await expect(page.locator(".cabin-stage svg")).toContainText("F");
 
@@ -161,5 +161,93 @@ test.describe("SunSeat playback and core flows", () => {
     await page.getByPlaceholder("12621, Tamil Nadu Express, 52453").fill("12621");
     await page.getByRole("button", { name: /12621/ }).click();
     await expect(page.locator(".verdict h2")).toBeVisible();
+  });
+});
+
+test.describe("Phase 4-6 weather, scenic, UX, and PWA", () => {
+  test("falls back to astronomical mode when weather fails", async ({ page }) => {
+    await page.route("https://api.open-meteo.com/**", (route) => route.abort());
+    await page.goto("/");
+    await page.locator('input[type="date"]').fill("2026-12-24");
+    await page.locator('input[type="time"]').fill("08:00");
+    await expect(page.getByText("Astronomical prediction")).toBeVisible();
+    await expect(page.locator(".weather-panel")).toContainText(/astronomical mode|Weather is unavailable|Weather request failed/i);
+    await expect(page.getByText("SunSeat Comfort Score").first()).toBeVisible();
+  });
+
+  test("shows scenic opportunities on Mumbai to Goa and keeps honest wording", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: /Mumbai → Goa/ }).click();
+    await page.getByRole("tab", { name: "Scenic" }).click();
+    await expect(page.locator(".scenic-panel")).toContainText(/Arabian Sea|Western Ghats/);
+    await expect(page.locator(".scenic-panel")).toContainText(/Potential view/);
+    await expect(page.locator(".scenic-panel")).toContainText(/Left|Right|either window/);
+  });
+
+  test("toggles theme and language without resetting journey inputs", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('input[type="date"]').fill("2026-12-26");
+    await page.locator('input[type="time"]').fill("09:15");
+    const from = page.locator(".place-field input").nth(0);
+    const beforeFrom = await from.inputValue();
+    await page.getByRole("button", { name: /Theme:/ }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", /light|dark/);
+    await page.locator(".toolbar-field select").selectOption("hi");
+    await expect(page.locator("html")).toHaveAttribute("lang", "hi");
+    await expect(page.locator('input[type="date"]')).toHaveValue("2026-12-26");
+    await expect(page.locator('input[type="time"]')).toHaveValue("09:15");
+    await expect(from).toHaveValue(beforeFrom);
+    await page.locator(".toolbar-field select").selectOption("ta");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ta");
+    await expect(page.locator('input[type="date"]')).toHaveValue("2026-12-26");
+    await page.locator(".toolbar-field select").selectOption("en");
+  });
+
+  test("restores a shared trip from URL query params", async ({ page }) => {
+    await page.goto(
+      "/?mode=train&from=station-csmt&to=station-mao&date=2026-12-25&time=07:30&dur=420&pref=views&layout=3a",
+    );
+    await expect(page.locator(".place-field input").nth(0)).toHaveValue(/CSMT|Mumbai/i);
+    await expect(page.locator(".place-field input").nth(1)).toHaveValue(/MAO|Madgaon|Margao/i);
+    await expect(page.locator('input[type="date"]')).toHaveValue("2026-12-25");
+    await expect(page.locator('input[type="time"]')).toHaveValue("07:30");
+    await expect(page.locator('input[type="number"]')).toHaveValue("420");
+    await expect(page.getByRole("button", { name: "Best Sun Views" })).toHaveClass(/on/);
+    await page.getByRole("tab", { name: "Seats" }).click();
+    await expect(page.locator(".seat-controls select").first()).toHaveValue("3a");
+  });
+
+  test("exposes a PWA manifest and registers a service worker", async ({ page }) => {
+    await page.goto("/");
+    const manifest = await page.locator('link[rel="manifest"]').getAttribute("href");
+    expect(manifest).toBe("/manifest.webmanifest");
+    const sw = await page.evaluate(async () => {
+      if (!("serviceWorker" in navigator)) return "unsupported";
+      const ready = await navigator.serviceWorker.ready;
+      return ready.active?.scriptURL ?? "missing";
+    });
+    expect(sw).toMatch(/sw\.js/);
+    const manifestJson = await page.request.get("/manifest.webmanifest");
+    expect(manifestJson.ok()).toBeTruthy();
+    const body = await manifestJson.json();
+    expect(body.icons.some((icon: { sizes: string }) => icon.sizes === "192x192")).toBeTruthy();
+    expect(body.icons.some((icon: { sizes: string }) => icon.sizes === "512x512")).toBeTruthy();
+  });
+
+  test("covers representative scenic corridors and compass fallback", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Flight" }).click();
+    const from = page.locator(".place-field input").nth(0);
+    const to = page.locator(".place-field input").nth(1);
+    await from.fill("DEL");
+    await page.locator(".suggest button").first().click();
+    await to.fill("IXL");
+    await page.locator(".suggest button").first().click();
+    await page.getByRole("tab", { name: "Scenic" }).click();
+    await expect(page.locator(".scenic-panel")).toContainText(/Himalayan|Potential view|No validated scenic/);
+    await page.getByRole("tab", { name: "Compass" }).click();
+    await expect(page.getByRole("heading", { name: "Live Sun Compass" })).toBeVisible();
+    await page.getByRole("button", { name: "Use my location and compass" }).click();
+    await expect(page.locator(".compass-panel")).toContainText(/permission|heading|Location|compass/i);
   });
 });

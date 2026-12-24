@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useI18n } from "../i18n/I18nContext";
 import { estimateDurationMin, routeDistanceKm, type JourneyResult } from "../lib/journey";
 import {
   applyDelayMinutes,
@@ -35,6 +36,7 @@ export function PlannerPanel({
   priority,
   onApplyTime,
 }: PlannerPanelProps) {
+  const { t, locale } = useI18n();
   const [customTime, setCustomTime] = useState("09:30");
   const [customDelay, setCustomDelay] = useState("20");
   const [returnDate, setReturnDate] = useState(date);
@@ -77,8 +79,8 @@ export function PlannerPanel({
   return (
     <div className="planner-stack">
       <section className="panel" id="delay">
-        <p className="eyebrow">Smart delay</p>
-        <h2>Shift departure and recalculate</h2>
+        <p className="eyebrow">{t("smartDelay")}</p>
+        <h2>{t("shiftDeparture")}</h2>
         <div className="chip-row">
           {[15, 30, 60, 90].map((mins) => (
             <button key={mins} type="button" onClick={() => onApplyTime(applyDelayMinutes(time, mins))}>
@@ -88,7 +90,7 @@ export function PlannerPanel({
         </div>
         <div className="inline-fields">
           <label>
-            Custom delay (min)
+            {t("customDelay")}
             <input
               type="number"
               value={customDelay}
@@ -99,17 +101,17 @@ export function PlannerPanel({
             type="button"
             onClick={() => onApplyTime(applyDelayMinutes(time, Number(customDelay) || 0))}
           >
-            Apply delay
+            {t("applyDelay")}
           </button>
         </div>
       </section>
 
       <section className="panel" id="compare">
-        <p className="eyebrow">Best departure</p>
-        <h2>Compare times on this route</h2>
+        <p className="eyebrow">{t("bestDeparture")}</p>
+        <h2>{t("compareTimes")}</h2>
         <div className="inline-fields">
           <label>
-            Custom time
+            {t("customTime")}
             <input type="time" value={customTime} onChange={(event) => setCustomTime(event.target.value)} />
           </label>
         </div>
@@ -123,19 +125,20 @@ export function PlannerPanel({
             >
               <strong>
                 {slot.time}
-                {slot.recommended ? " · recommended" : ""}
+                {slot.recommended ? ` · ${t("recommended")}` : ""}
               </strong>
               <span>
                 {slot.result.verdict.side === "either"
-                  ? "Either window"
-                  : `${slot.result.verdict.side} window`}{" "}
-                · daylight {Math.round(slot.result.daylightMin)} min · night {Math.round(slot.result.nighttimeMin)} min
+                  ? t("eitherWindowCap")
+                  : t("windowSide", { side: slot.result.verdict.side === "left" ? t("left") : t("right") })}{" "}
+                · {t("daylightDuration")} {Math.round(slot.result.daylightMin)} · {t("nighttimeDuration")}{" "}
+                {Math.round(slot.result.nighttimeMin)}
               </span>
               <span>
-                Direct sun L {Math.round(slot.result.leftDirectSunMin)} / R {Math.round(slot.result.rightDirectSunMin)} min
+                {t("directSunlight")} L {Math.round(slot.result.leftDirectSunMin)} / R {Math.round(slot.result.rightDirectSunMin)}
                 {slot.result.events[0]
-                  ? ` · ${slot.result.events[0].kind} ${slot.result.events[0].timeLabel}`
-                  : " · no sunrise/sunset in trip"}
+                  ? ` · ${slot.result.events[0].kind === "sunrise" ? t("sunrise") : t("sunset")} ${slot.result.events[0].timeLabel}`
+                  : ` · ${t("noSunriseSunset")}`}
               </span>
             </button>
           ))}
@@ -143,16 +146,16 @@ export function PlannerPanel({
       </section>
 
       <section className="panel" id="return">
-        <p className="eyebrow">Return journey</p>
-        <h2>Calculate the way back on its own</h2>
-        <p className="hint">The return trip uses its own date, time, and sun angle. It is not a left/right flip of the outbound call.</p>
+        <p className="eyebrow">{t("returnJourney")}</p>
+        <h2>{t("calculateReturn")}</h2>
+        <p className="hint">{t("returnHint")}</p>
         <div className="when-row">
           <label>
-            Return date
+            {t("returnDate")}
             <input type="date" value={returnDate} onChange={(event) => setReturnDate(event.target.value)} />
           </label>
           <label>
-            Return departure
+            {t("returnDeparture")}
             <input type="time" value={returnTime} onChange={(event) => setReturnTime(event.target.value)} />
           </label>
         </div>
@@ -169,9 +172,9 @@ export function PlannerPanel({
       </section>
 
       <section className="panel" id="legs">
-        <p className="eyebrow">Multi-leg</p>
-        <h2>Add another train, bus, or flight</h2>
-        <div className="mode-switch compact" role="tablist" aria-label="Leg mode">
+        <p className="eyebrow">{t("multiLeg")}</p>
+        <h2>{t("addLegTitle")}</h2>
+        <div className="mode-switch compact" role="tablist" aria-label={t("legMode")}>
           {(["train", "bus", "flight"] as TravelMode[]).map((item) => (
             <button
               key={item}
@@ -184,16 +187,16 @@ export function PlannerPanel({
           ))}
         </div>
         <div className="route-row">
-          <PlaceField label="Leg from" mode={legMode} value={legOrigin} placeholder="City or code" onChange={setLegOrigin} />
-          <PlaceField label="Leg to" mode={legMode} value={legDest} placeholder="City or code" onChange={setLegDest} />
+          <PlaceField label={t("legFrom")} mode={legMode} value={legOrigin} placeholder={t("placePlaceholder")} onChange={setLegOrigin} />
+          <PlaceField label={t("legTo")} mode={legMode} value={legDest} placeholder={t("placePlaceholder")} onChange={setLegDest} />
         </div>
         <div className="when-row">
           <label>
-            Leg date
+            {t("legDate")}
             <input type="date" value={legDate} onChange={(event) => setLegDate(event.target.value)} />
           </label>
           <label>
-            Leg departure
+            {t("legDeparture")}
             <input type="time" value={legTime} onChange={(event) => setLegTime(event.target.value)} />
           </label>
         </div>
@@ -216,7 +219,7 @@ export function PlannerPanel({
             ]);
           }}
         >
-          Add leg
+          {t("addLeg")}
         </button>
         {multi.map((leg) => (
           <div key={`${leg.origin.id}-${leg.destination.id}-${leg.departureUtc.toISOString()}`} className="return-card">
@@ -225,7 +228,7 @@ export function PlannerPanel({
             </strong>
             <p>{leg.verdict.headline}</p>
             <p className="hint">
-              {formatDuration(leg.durationMin)} · {leg.routeLabel}
+              {formatDuration(leg.durationMin, locale)} · {leg.routeLabel}
             </p>
           </div>
         ))}

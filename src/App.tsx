@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { CabinView } from "./components/CabinView";
+import { ComfortScore } from "./components/ComfortScore";
 import { PlaceField } from "./components/PlaceField";
-import { PlannerPanel } from "./components/PlannerPanel";
-import { SeatMap } from "./components/SeatMap";
+import { WeatherPanel } from "./components/WeatherPanel";
 import { POPULAR_CORRIDORS } from "./lib/corridors";
 import {
   analyzeJourney,
@@ -12,8 +12,10 @@ import {
   summaryText,
   type JourneyResult,
 } from "./lib/journey";
+import { applyLocale, LOCALES, type Locale } from "./lib/locale";
 import { getPlace, PLACES } from "./lib/places";
 import { downloadBlob, renderShareCard } from "./lib/shareCard";
+import { parseShareParams, shareUrlFromState, writeShareParams } from "./lib/shareUrl";
 import {
   isFavourite,
   loadFavouriteRoutes,
@@ -22,6 +24,7 @@ import {
   toggleFavourite,
   type SavedRoute,
 } from "./lib/storage";
+import { applyTheme, readThemePreference, writeThemePreference, type ThemePreference } from "./lib/theme";
 import { searchServices } from "./lib/trains";
 import {
   addDaysIso,
@@ -33,15 +36,47 @@ import {
   zonedParts,
   zonedTimeToUtc,
 } from "./lib/time";
+import { loadJourneyWeather, summariseJourneyWeather, type WeatherState } from "./lib/weather";
 import type { Place, Priority, TravelMode } from "./lib/types";
+import { I18nProvider, useI18n } from "./i18n/I18nContext";
+import { localizedVerdict, type MessageKey } from "./i18n";
+import { defaultLayoutId } from "./lib/seats";
 
-const MODES: { id: TravelMode; label: string }[] = [
-  { id: "train", label: "Train" },
-  { id: "bus", label: "Bus" },
-  { id: "flight", label: "Flight" },
+const SeatMap = lazy(async () => {
+  const mod = await import("./components/SeatMap");
+  return { default: mod.SeatMap };
+});
+const PlannerPanel = lazy(async () => {
+  const mod = await import("./components/PlannerPanel");
+  return { default: mod.PlannerPanel };
+});
+const ScenicPanel = lazy(async () => {
+  const mod = await import("./components/ScenicPanel");
+  return { default: mod.ScenicPanel };
+});
+const SunCompass = lazy(async () => {
+  const mod = await import("./components/SunCompass");
+  return { default: mod.SunCompass };
+});
+
+const MODES: { id: TravelMode; label: MessageKey }[] = [
+  { id: "train", label: "modeTrain" },
+  { id: "bus", label: "modeBus" },
+  { id: "flight", label: "modeFlight" },
 ];
 
-type ResultTab = "verdict" | "seats" | "tools";
+const CORRIDOR_TITLES: Record<string, MessageKey> = {
+  "maa-blr-train": "corridorChennaiBlr",
+  "bom-pune-bus": "corridorMumbaiPune",
+  "bom-goa-train": "corridorMumbaiGoa",
+  "maa-tpty-bus": "corridorChennaiTirupati",
+  "del-jai-train": "corridorDelhiJaipur",
+  "blr-hyd-bus": "corridorBlrHyd",
+  "del-bom-flight": "corridorDelhiMumbai",
+  "maa-dxb-flight": "corridorChennaiDubai",
+};
+
+type ResultTab = "verdict" | "seats" | "scenic" | "compass" | "tools";
 
 function adaptPlace(place: Place, mode: TravelMode): Place | null {
   if (place.modes.includes(mode)) return place;
@@ -78,41 +113,38 @@ function sensibleDeparture(timeZone: string): { date: string; time: string } {
   return { date, time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
 }
 
-function modeNote(mode: TravelMode): string {
-  if (mode === "train") {
-    return "Indian coaches have seats facing both ways. Left and Right mean the window on your left or right when you face the direction the train is moving. Coach direction is not guaranteed until boarding.";
-  }
-  if (mode === "bus") {
-    return "Left and Right are the windows on your left and right when you face the front of the bus. Works for AC sleeper and seater coaches.";
-  }
-  return "Window A is on the left when you face the nose. Window F is on the right. Rows in the middle of the wing can still see the same sun side.";
-}
-
-function classLabel(klass: JourneyResult["samples"][number]["klass"]): string {
-  if (klass === "left-sun") return "Direct sun on the left";
-  if (klass === "right-sun") return "Direct sun on the right";
-  if (klass === "overhead") return "Sun overhead";
-  if (klass === "night") return "Night";
-  if (klass === "twilight") return "Twilight";
-  if (klass === "ahead") return "Sun ahead";
-  return "Sun behind";
+function restoredTrip() {
+  if (typeof window === "undefined") return null;
+  return parseShareParams(window.location.search);
 }
 
 export default function App() {
-  const initialOrigin = getPlace("station-mas")!;
-  const initialDest = getPlace("station-sbc")!;
-  const initialSchedule = sensibleDeparture(initialOrigin.tz);
-  const initialDistance = routeDistanceKm(initialOrigin, initialDest, "train");
+  return (
+    <I18nProvider>
+      <SunSeatApp />
+    </I18nProvider>
+  );
+}
 
-  const [mode, setMode] = useState<TravelMode>("train");
+function SunSeatApp() {
+  const { t, locale, setLocale } = useI18n();
+  const shared = restoredTrip();
+  const initialOrigin = (shared?.originId && getPlace(shared.originId)) || getPlace("station-mas")!;
+  const initialDest = (shared?.destId && getPlace(shared.destId)) || getPlace("station-sbc")!;
+  const initialMode = shared?.mode ?? "train";
+  const initialSchedule = sensibleDeparture(initialOrigin.tz);
+  const initialDistance = routeDistanceKm(initialOrigin, initialDest, initialMode);
+
+  const [mode, setMode] = useState<TravelMode>(initialMode);
   const [origin, setOrigin] = useState<Place | null>(initialOrigin);
-  const [destination, setDestination] = useState<Place | null>(initialDest);
-  const [date, setDate] = useState(initialSchedule.date);
-  const [time, setTime] = useState(initialSchedule.time);
-  const [durationMin, setDurationMin] = useState(estimateDurationMin(initialDistance, "train"));
-  const [durationEdited, setDurationEdited] = useState(false);
+  const [destination, setDestination] = useState<Place | null>(shared?.destId ? initialDest : getPlace("station-sbc")!);
+  const [date, setDate] = useState(shared?.date ?? initialSchedule.date);
+  const [time, setTime] = useState(shared?.time ?? initialSchedule.time);
+  const [durationMin, setDurationMin] = useState(shared?.durationMin ?? estimateDurationMin(initialDistance, initialMode));
+  const [durationEdited, setDurationEdited] = useState(Boolean(shared?.durationMin));
   const [durationDraft, setDurationDraft] = useState<string | null>(null);
-  const [priority, setPriority] = useState<Priority>("shade");
+  const [priority, setPriority] = useState<Priority>(shared?.priority ?? "shade");
+  const [layoutId, setLayoutId] = useState(shared?.layoutId || defaultLayoutId(initialMode));
   const [scrub, setScrub] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [shareNote, setShareNote] = useState("");
@@ -120,6 +152,14 @@ export default function App() {
   const [serviceQuery, setServiceQuery] = useState("");
   const [recent, setRecent] = useState<SavedRoute[]>([]);
   const [favourites, setFavourites] = useState<SavedRoute[]>([]);
+  const [theme, setTheme] = useState<ThemePreference>(() => readThemePreference());
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
+  const [weather, setWeather] = useState<WeatherState>({
+    status: "idle",
+    forecast: null,
+    notice: "",
+    freshnessLabel: null,
+  });
   const playRef = useRef<number | null>(null);
   const scrubRef = useRef(0);
   const resultRef = useRef<JourneyResult | null>(null);
@@ -127,6 +167,33 @@ export default function App() {
   useEffect(() => {
     setRecent(loadRecentRoutes());
     setFavourites(loadFavouriteRoutes());
+    applyTheme(theme);
+    applyLocale(locale);
+  }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+    writeThemePreference(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      if (readThemePreference() === "system") applyTheme("system");
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
   }, []);
 
   const distanceKm = origin && destination ? routeDistanceKm(origin, destination, mode) : 0;
@@ -134,8 +201,10 @@ export default function App() {
   const [seenRoute, setSeenRoute] = useState(routeKey);
   if (routeKey !== seenRoute) {
     setSeenRoute(routeKey);
-    setDurationEdited(false);
-    setDurationDraft(null);
+    if (!shared?.durationMin) {
+      setDurationEdited(false);
+      setDurationDraft(null);
+    }
   }
   const activeDuration = clampDuration(
     durationEdited || !origin || !destination ? durationMin : estimateDurationMin(distanceKm, mode),
@@ -180,7 +249,39 @@ export default function App() {
         destLabel: result.destination.city,
       }),
     );
-  }, [result, mode]);
+    writeShareParams({
+      mode,
+      originId: result.origin.id,
+      destId: result.destination.id,
+      date,
+      time,
+      durationMin: activeDuration,
+      priority,
+      layoutId,
+    });
+  }, [result, mode, date, time, activeDuration, priority, layoutId]);
+
+  useEffect(() => {
+    if (!result) {
+      setWeather({ status: "idle", forecast: null, notice: "", freshnessLabel: null });
+      return;
+    }
+    let cancelled = false;
+    setWeather((current) => ({ ...current, status: "loading" }));
+    const end = new Date(result.departureUtc.getTime() + result.durationMin * 60000);
+    void loadJourneyWeather({
+      origin: result.origin,
+      destination: result.destination,
+      start: result.departureUtc,
+      end,
+      online,
+    }).then((next) => {
+      if (!cancelled) setWeather(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [result, online]);
 
   useEffect(() => {
     scrubRef.current = scrub;
@@ -237,6 +338,15 @@ export default function App() {
     : null;
 
   const serviceHits = searchServices(serviceQuery, mode);
+  const localized = result ? localizedVerdict(result, priority, t) : null;
+  const weatherSummary =
+    result && weather.forecast
+      ? summariseJourneyWeather(
+          weather.forecast,
+          result.departureUtc,
+          new Date(result.departureUtc.getTime() + result.durationMin * 60000),
+        )
+      : null;
 
   function applySaved(route: SavedRoute) {
     const nextOrigin = getPlace(route.originId);
@@ -266,6 +376,23 @@ export default function App() {
     setOrigin((current) => (current ? adaptPlace(current, next) : current));
     setDestination((current) => (current ? adaptPlace(current, next) : current));
     setDurationEdited(false);
+    setLayoutId(defaultLayoutId(next));
+  }
+
+  function modeNote(current: TravelMode): string {
+    if (current === "train") return t("noteTrain");
+    if (current === "bus") return t("noteBus");
+    return t("noteFlight");
+  }
+
+  function classLabel(klass: JourneyResult["samples"][number]["klass"]): string {
+    if (klass === "left-sun") return t("klassLeft");
+    if (klass === "right-sun") return t("klassRight");
+    if (klass === "overhead") return t("klassOverhead");
+    if (klass === "night") return t("klassNight");
+    if (klass === "twilight") return t("klassTwilight");
+    if (klass === "ahead") return t("klassAhead");
+    return t("klassBehind");
   }
 
   async function shareCard() {
@@ -275,16 +402,26 @@ export default function App() {
       const blob = await renderShareCard(result, priority);
       const file = new File([blob], "sunseat-window.png", { type: "image/png" });
       const text = summaryText(result, priority);
+      const url = shareUrlFromState({
+        mode,
+        originId: result.origin.id,
+        destId: result.destination.id,
+        date,
+        time,
+        durationMin: activeDuration,
+        priority,
+        layoutId,
+      });
       if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: "SunSeat", text });
-        setShareNote("Share sheet opened.");
+        await navigator.share({ files: [file], title: "SunSeat", text, url });
+        setShareNote(t("shareOpened"));
         return;
       }
       downloadBlob(blob, "sunseat-window.png");
-      setShareNote("Share card downloaded.");
+      setShareNote(t("shareDownloaded"));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      setShareNote("Could not share just now. Try Download PNG.");
+      setShareNote(t("shareFailed"));
     }
   }
 
@@ -292,27 +429,71 @@ export default function App() {
     if (!result) return;
     const blob = await renderShareCard(result, priority);
     downloadBlob(blob, "sunseat-window.png");
-    setShareNote("PNG saved — 1080 × 1350.");
+    setShareNote(t("pngSaved"));
   }
 
   async function copySummary() {
     if (!result) return;
     await navigator.clipboard.writeText(summaryText(result, priority));
-    setShareNote("Summary copied for WhatsApp.");
+    setShareNote(t("summaryCopied"));
+  }
+
+  async function copyLink() {
+    if (!result) return;
+    const url = shareUrlFromState({
+      mode,
+      originId: result.origin.id,
+      destId: result.destination.id,
+      date,
+      time,
+      durationMin: activeDuration,
+      priority,
+      layoutId,
+    });
+    await navigator.clipboard.writeText(url);
+    setShareNote(t("linkCopied"));
+  }
+
+  function cycleTheme() {
+    setTheme((current) => (current === "system" ? "light" : current === "light" ? "dark" : "system"));
   }
 
   return (
     <div className="page">
+      <a className="skip-link" href="#planner">
+        {t("skipToPlanner")}
+      </a>
       <header className="hero">
-        <p className="eyebrow">Window seat, solved</p>
-        <h1>SunSeat</h1>
-        <p className="lede">
-          Pick the shaded window, or the side that catches sunrise and sunset. Trains, buses, and flights — worked out from the sun’s real angle along your route.
-        </p>
-        <p className="credit">A Shenick Jain Product</p>
+        <div className="toolbar">
+          <p className={`status-pill ${online ? "is-online" : "is-offline"}`} role="status">
+            {online ? t("online") : t("offline")}
+          </p>
+          <label className="toolbar-field">
+            {t("language")}
+            <select
+              aria-label={t("language")}
+              value={locale}
+              onChange={(event) => setLocale(event.target.value as Locale)}
+            >
+              {LOCALES.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="theme-toggle" onClick={cycleTheme} aria-label={`${t("theme")}: ${theme}`}>
+            {t("theme")}: {theme === "light" ? t("themeLight") : theme === "dark" ? t("themeDark") : t("themeSystem")}
+          </button>
+        </div>
+        <p className="eyebrow">{t("eyebrow")}</p>
+        <h1>{t("productName")}</h1>
+        <p className="lede">{t("lede")}</p>
+        <p className="credit">{t("productCredit")}</p>
+        {!online && <p className="hint">{t("offlineWeather")}</p>}
       </header>
 
-      <div className="mode-switch" role="tablist" aria-label="Travel mode">
+      <div className="mode-switch" role="tablist" aria-label={t("travelMode")}>
         {MODES.map((item) => (
           <button
             key={item.id}
@@ -322,34 +503,34 @@ export default function App() {
             className={mode === item.id ? "on" : ""}
             onClick={() => changeMode(item.id)}
           >
-            {item.label}
+            {t(item.label)}
           </button>
         ))}
       </div>
 
-      {result && (
+      {result && localized && (
         <a className="verdict-banner" href="#verdict">
-          <span>Your window</span>
-          <strong>{result.verdict.headline}</strong>
+          <span>{t("yourWindow")}</span>
+          <strong>{localized.headline}</strong>
         </a>
       )}
 
-      <section className="presets" aria-label="Popular Indian corridors">
+      <section className="presets" aria-label={t("popularCorridors")}>
         {POPULAR_CORRIDORS.map((corridor) => (
           <button key={corridor.id} type="button" onClick={() => applyCorridor(corridor.id)}>
-            <strong>{corridor.title}</strong>
-            <span>{corridor.detail}</span>
+            <strong>{t(CORRIDOR_TITLES[corridor.id] ?? "popularCorridors")}</strong>
+            <span>{corridor.detail === "Train" ? t("detailTrain") : corridor.detail === "Bus" ? t("detailBus") : t("detailFlight")}</span>
           </button>
         ))}
       </section>
 
-      <section className="panel form-panel">
+      <section className="panel form-panel" id="planner">
         {mode === "train" && (
           <label className="service-search">
-            Train number or name
+            {t("trainSearch")}
             <input
               value={serviceQuery}
-              placeholder="12621, Tamil Nadu Express, 52453"
+              placeholder={t("trainSearchPlaceholder")}
               onChange={(event) => setServiceQuery(event.target.value)}
             />
             {serviceHits.length > 0 && (
@@ -372,7 +553,7 @@ export default function App() {
                       <strong>
                         {service.code} · {service.name}
                       </strong>
-                      <span>Typical duration estimate, not a live timetable</span>
+                      <span>{t("typicalDuration")}</span>
                     </button>
                   </li>
                 ))}
@@ -383,44 +564,44 @@ export default function App() {
 
         <div className="route-row">
           <PlaceField
-            label="From"
+            label={t("from")}
             mode={mode}
             value={origin}
-            placeholder="City, station, airport, or code"
+            placeholder={t("placePlaceholder")}
             onChange={setOrigin}
           />
           <button
             type="button"
             className="swap"
-            aria-label="Swap origin and destination"
+            aria-label={t("swapAria")}
             onClick={() => {
               setOrigin(destination);
               setDestination(origin);
               setDurationEdited(false);
             }}
           >
-            Swap
+            {t("swap")}
           </button>
           <PlaceField
-            label="To"
+            label={t("to")}
             mode={mode}
             value={destination}
-            placeholder="City, station, airport, or code"
+            placeholder={t("placePlaceholder")}
             onChange={setDestination}
           />
         </div>
 
         <div className="when-row">
           <label>
-            Date
+            {t("date")}
             <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </label>
           <label>
-            Departure
+            {t("departure")}
             <input type="time" value={time} onChange={(event) => setTime(event.target.value)} />
           </label>
           <label>
-            Duration (min)
+            {t("durationMin")}
             <input
               type="number"
               min={MIN_DURATION_MIN}
@@ -445,9 +626,9 @@ export default function App() {
           </label>
         </div>
         <p className="hint">
-          {origin ? `Times use ${origin.city} local time (${origin.tz.replace("_", " ")}).` : "Choose a route."}{" "}
-          {distanceKm > 0 ? `About ${Math.round(distanceKm)} km · ${formatDuration(activeDuration)}.` : ""}
-          {durationEdited ? " Duration edited." : " Duration estimated from distance."}
+          {origin ? t("timesUse", { city: origin.city, tz: origin.tz.replace("_", " ") }) : t("chooseRoute")}{" "}
+          {distanceKm > 0 ? t("aboutDistance", { km: Math.round(distanceKm), duration: formatDuration(activeDuration, locale) }) : ""}
+          {durationEdited ? ` ${t("durationEdited")}` : ` ${t("durationEstimated")}`}
         </p>
 
         <div className="chip-row">
@@ -459,7 +640,7 @@ export default function App() {
               setDurationEdited(false);
             }}
           >
-            Reverse journey
+            {t("reverseJourney")}
           </button>
           {origin && destination && (
             <button
@@ -476,7 +657,7 @@ export default function App() {
                 )
               }
             >
-              {isFavourite(mode, origin.id, destination.id) ? "Unfavourite route" : "Favourite route"}
+              {isFavourite(mode, origin.id, destination.id) ? t("unfavouriteRoute") : t("favouriteRoute")}
             </button>
           )}
         </div>
@@ -485,7 +666,7 @@ export default function App() {
           <div className="saved-routes">
             {favourites.length > 0 && (
               <div>
-                <p className="hint">Favourite routes</p>
+                <p className="hint">{t("favouriteRoutes")}</p>
                 <div className="chip-row">
                   {favourites.map((route) => (
                     <button key={route.id} type="button" onClick={() => applySaved(route)}>
@@ -497,7 +678,7 @@ export default function App() {
             )}
             {recent.length > 0 && (
               <div>
-                <p className="hint">Recent searches</p>
+                <p className="hint">{t("recentSearches")}</p>
                 <div className="chip-row">
                   {recent.map((route) => (
                     <button key={route.id} type="button" onClick={() => applySaved(route)}>
@@ -510,12 +691,12 @@ export default function App() {
           </div>
         )}
 
-        <div className="priority" role="group" aria-label="Seat priority">
+        <div className="priority" role="group" aria-label={t("seatPriority")}>
           <button type="button" className={priority === "shade" ? "on" : ""} onClick={() => setPriority("shade")}>
-            Max Shade (Coolest)
+            {t("maxShade")}
           </button>
           <button type="button" className={priority === "views" ? "on" : ""} onClick={() => setPriority("views")}>
-            Best Sun Views
+            {t("bestSunViews")}
           </button>
         </div>
         <p className="note">{modeNote(mode)}</p>
@@ -525,28 +706,30 @@ export default function App() {
         <section className="panel empty">
           <h2>
             {!origin || !destination
-              ? "Choose two places"
+              ? t("chooseTwoPlaces")
               : origin.id === destination.id || (origin.lat === destination.lat && origin.lon === destination.lon)
-                ? "Choose two different places"
+                ? t("chooseDifferentPlaces")
                 : !origin.modes.includes(mode) || !destination.modes.includes(mode)
-                  ? "That route is not available for this travel mode"
+                  ? t("routeUnavailable")
                   : !scheduleValid
-                    ? "Choose a departure date and time"
-                    : "Choose two different places"}
+                    ? t("chooseDateTime")
+                    : t("chooseTwoPlaces")}
           </h2>
-          <p>Search a city, railway station code, airport code, or train number. Popular corridors above fill this in with one tap.</p>
+          <p>{t("emptyHint")}</p>
         </section>
       )}
 
-      {result && live && (
+      {result && live && localized && (
         <div className="results-wrap">
-          <div className="mode-switch result-tabs" role="tablist" aria-label="Result sections">
+          <div className="mode-switch result-tabs" role="tablist" aria-label={t("resultSections")}>
             {(
               [
-                ["verdict", "Verdict"],
-                ["seats", "Seats"],
-                ["tools", "Plan tools"],
-              ] as [ResultTab, string][]
+                ["verdict", "tabVerdict"],
+                ["seats", "tabSeats"],
+                ["scenic", "tabScenic"],
+                ["compass", "tabCompass"],
+                ["tools", "tabTools"],
+              ] as [ResultTab, MessageKey][]
             ).map(([id, label]) => (
               <button
                 key={id}
@@ -556,7 +739,7 @@ export default function App() {
                 className={tab === id ? "on" : ""}
                 onClick={() => setTab(id)}
               >
-                {label}
+                {t(label)}
               </button>
             ))}
           </div>
@@ -564,9 +747,9 @@ export default function App() {
           {tab === "verdict" && (
             <div className="results">
               <section className="verdict panel" id="verdict">
-                <p className="eyebrow">Your window</p>
-                <h2>{result.verdict.headline}</h2>
-                <p>{result.verdict.detail}</p>
+                <p className="eyebrow">{t("yourWindow")}</p>
+                <h2>{localized.headline}</h2>
+                <p>{localized.detail}</p>
                 <p className="confidence">{result.routeLabel}</p>
                 {result.routeNotes.map((note) => (
                   <p key={note} className="hint">
@@ -576,27 +759,27 @@ export default function App() {
                 {result.altitudeNote && <p className="hint">{result.altitudeNote}</p>}
                 <div className="bars">
                   <ShadeBar
-                    label="Left estimated shade from direct sunlight"
+                    label={t("leftShade")}
                     value={result.leftShadePct}
                     active={result.verdict.side === "left"}
                   />
                   <ShadeBar
-                    label="Right estimated shade from direct sunlight"
+                    label={t("rightShade")}
                     value={result.rightShadePct}
                     active={result.verdict.side === "right"}
                   />
                 </div>
                 <div className="stats triple">
                   <div>
-                    <span>Daylight duration</span>
-                    <strong>{Math.round(result.daylightMin)} min</strong>
+                    <span>{t("daylightDuration")}</span>
+                    <strong>{t("minutes", { n: Math.round(result.daylightMin) })}</strong>
                   </div>
                   <div>
-                    <span>Nighttime duration</span>
-                    <strong>{Math.round(result.nighttimeMin)} min</strong>
+                    <span>{t("nighttimeDuration")}</span>
+                    <strong>{t("minutes", { n: Math.round(result.nighttimeMin) })}</strong>
                   </div>
                   <div>
-                    <span>Direct sunlight</span>
+                    <span>{t("directSunlight")}</span>
                     <strong>
                       L {Math.round(result.leftDirectSunMin)} · R {Math.round(result.rightDirectSunMin)} min
                     </strong>
@@ -604,12 +787,12 @@ export default function App() {
                 </div>
                 <div className="stats">
                   <div>
-                    <span>Harsh sun, left</span>
-                    <strong>{Math.round(result.leftHarshMin)} min</strong>
+                    <span>{t("harshSunLeft")}</span>
+                    <strong>{t("minutes", { n: Math.round(result.leftHarshMin) })}</strong>
                   </div>
                   <div>
-                    <span>Harsh sun, right</span>
-                    <strong>{Math.round(result.rightHarshMin)} min</strong>
+                    <span>{t("harshSunRight")}</span>
+                    <strong>{t("minutes", { n: Math.round(result.rightHarshMin) })}</strong>
                   </div>
                 </div>
                 {result.events.length > 0 ? (
@@ -617,26 +800,26 @@ export default function App() {
                     {result.events.map((event) => (
                       <li key={`${event.kind}-${event.minutes}`}>
                         <strong>
-                          {event.kind === "sunrise" ? "Sunrise" : "Sunset"} {event.timeLabel}
+                          {event.kind === "sunrise" ? t("sunrise") : t("sunset")} {event.timeLabel}
                         </strong>
                         <span>
                           {event.side === "left" || event.side === "right"
-                            ? `${event.side} window`
-                            : `sun ${event.side}`}{" "}
-                          · near {event.placeLabel}
+                            ? t("windowSide", { side: event.side === "left" ? t("left") : t("right") })
+                            : t("sunSide", { side: event.side })}{" "}
+                          · {t("nearPlace", { place: event.placeLabel })}
                         </span>
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p className="hint">No sunrise or sunset falls inside this journey.</p>
+                  <p className="hint">{t("noSunriseSunset")}</p>
                 )}
               </section>
 
               <section className="panel cabin-panel">
                 <div className="cabin-head">
                   <div>
-                    <p className="eyebrow">Cabin sun view</p>
+                    <p className="eyebrow">{t("cabinSunView")}</p>
                     <h2>
                       {formatClock(live.utc, result.displayTz)}
                       {isoDateInZone(live.utc, result.displayTz) !== isoDateInZone(result.departureUtc, result.displayTz) ? (
@@ -652,7 +835,7 @@ export default function App() {
                     <button
                       type="button"
                       className="play"
-                      aria-label={playing ? "Pause journey playback" : "Play journey playback"}
+                      aria-label={playing ? t("pauseAria") : t("playAria")}
                       onClick={() => {
                         if (!result) return;
                         if (playing) {
@@ -666,7 +849,7 @@ export default function App() {
                         setPlaying(true);
                       }}
                     >
-                      {playing ? "Pause" : "Play"}
+                      {playing ? t("pause") : t("play")}
                     </button>
                     <span>
                       {formatClock(result.departureUtc, result.displayTz)} →{" "}
@@ -674,7 +857,7 @@ export default function App() {
                     </span>
                   </div>
                   <label className="scrub-label" htmlFor="journey-scrub">
-                    Journey timeline
+                    {t("journeyTimeline")}
                   </label>
                   <input
                     id="journey-scrub"
@@ -694,47 +877,56 @@ export default function App() {
                     <Strip result={result} side="right" />
                   </div>
                   <div className="strip-legend">
-                    <span>Left</span>
-                    <span>Right</span>
+                    <span>{t("left")}</span>
+                    <span>{t("right")}</span>
                   </div>
+                  <p className="hint">
+                    {t("left")}: {Math.round(result.leftShadePct)}% · {t("right")}: {Math.round(result.rightShadePct)}%
+                  </p>
                 </div>
                 <CabinView mode={mode} sample={live} />
                 <dl className="readout">
                   <div>
-                    <dt>Heading</dt>
+                    <dt>{t("heading")}</dt>
                     <dd>{Math.round(live.heading)}°</dd>
                   </div>
                   <div>
-                    <dt>Sun elevation</dt>
+                    <dt>{t("sunElevation")}</dt>
                     <dd>{live.apparentElevation.toFixed(1)}°</dd>
                   </div>
                   <div>
-                    <dt>Sun azimuth</dt>
+                    <dt>{t("sunAzimuth")}</dt>
                     <dd>{Math.round(live.azimuth)}°</dd>
                   </div>
                   <div>
-                    <dt>Left window</dt>
-                    <dd>{live.leftShaded ? "No direct sun" : "In sun"}</dd>
+                    <dt>{t("leftWindow")}</dt>
+                    <dd>{live.leftShaded ? t("noDirectSun") : t("inSun")}</dd>
                   </div>
                   <div>
-                    <dt>Right window</dt>
-                    <dd>{live.rightShaded ? "No direct sun" : "In sun"}</dd>
+                    <dt>{t("rightWindow")}</dt>
+                    <dd>{live.rightShaded ? t("noDirectSun") : t("inSun")}</dd>
                   </div>
                 </dl>
               </section>
 
+              <WeatherPanel result={result} weather={weather} />
+              <ComfortScore result={result} meanCloudCoverPct={weatherSummary?.meanCloudCoverPct ?? null} />
+
               <section className="panel share-panel">
-                <p className="eyebrow">Share the call</p>
-                <h2>Send the window verdict</h2>
+                <p className="eyebrow">{t("shareEyebrow")}</p>
+                <h2>{t("shareTitle")}</h2>
                 <div className="share-actions">
                   <button type="button" className="primary" onClick={() => void shareCard()}>
-                    Share
+                    {t("share")}
                   </button>
                   <button type="button" onClick={() => void downloadCard()}>
-                    Download PNG
+                    {t("downloadPng")}
                   </button>
                   <button type="button" onClick={() => void copySummary()}>
-                    Copy summary
+                    {t("copySummary")}
+                  </button>
+                  <button type="button" onClick={() => void copyLink()}>
+                    {t("copyLink")}
                   </button>
                 </div>
                 {shareNote && <p className="hint">{shareNote}</p>}
@@ -742,26 +934,36 @@ export default function App() {
             </div>
           )}
 
-          {tab === "seats" && <SeatMap mode={mode} preferredSide={result.verdict.side} />}
-          {tab === "tools" && origin && destination && (
-            <PlannerPanel
-              result={result}
-              mode={mode}
-              origin={origin}
-              destination={destination}
-              date={date}
-              time={time}
-              durationMin={activeDuration}
-              priority={priority}
-              onApplyTime={setTime}
-            />
-          )}
+          <Suspense fallback={<p className="hint">{t("loadingPanel")}</p>}>
+            {tab === "seats" && (
+              <SeatMap mode={mode} preferredSide={result.verdict.side} layoutId={layoutId} onLayoutChange={setLayoutId} />
+            )}
+            {tab === "scenic" && <ScenicPanel result={result} />}
+            {tab === "compass" && <SunCompass />}
+            {tab === "tools" && origin && destination && (
+              <PlannerPanel
+                result={result}
+                mode={mode}
+                origin={origin}
+                destination={destination}
+                date={date}
+                time={time}
+                durationMin={activeDuration}
+                priority={priority}
+                onApplyTime={setTime}
+              />
+            )}
+          </Suspense>
         </div>
       )}
 
       <footer>
-        <p>SunSeat — A Shenick Jain Product • Free forever</p>
-        <p>Solar angles use NOAA sun-position equations, computed on your device. No account, no paid API.</p>
+        <p>{t("footerCredit")}</p>
+        <p>{t("footerSolar")}</p>
+        <p>
+          <strong>{t("privacyTitle")}. </strong>
+          {t("privacyBody")}
+        </p>
       </footer>
     </div>
   );
@@ -774,7 +976,7 @@ function ShadeBar({ label, value, active }: { label: string; value: number; acti
         <span>{label}</span>
         <strong>{Math.round(value)}%</strong>
       </div>
-      <div className="track">
+      <div className="track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value)}>
         <div className="fill" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
       </div>
     </div>
