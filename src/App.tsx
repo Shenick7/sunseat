@@ -25,7 +25,7 @@ import {
   type SavedRoute,
 } from "./lib/storage";
 import { applyTheme, readThemePreference, writeThemePreference, type ThemePreference } from "./lib/theme";
-import { searchServices } from "./lib/trains";
+import { isUnknownTrainNumber, searchServices, type KnownService } from "./lib/trains";
 import {
   addDaysIso,
   formatClock,
@@ -150,6 +150,8 @@ function SunSeatApp() {
   const [shareNote, setShareNote] = useState("");
   const [tab, setTab] = useState<ResultTab>("verdict");
   const [serviceQuery, setServiceQuery] = useState("");
+  const [serviceOpen, setServiceOpen] = useState(false);
+  const [serviceActive, setServiceActive] = useState(0);
   const [recent, setRecent] = useState<SavedRoute[]>([]);
   const [favourites, setFavourites] = useState<SavedRoute[]>([]);
   const [theme, setTheme] = useState<ThemePreference>(() => readThemePreference());
@@ -338,6 +340,7 @@ function SunSeatApp() {
     : null;
 
   const serviceHits = searchServices(serviceQuery, mode);
+  const unknownTrain = isUnknownTrainNumber(serviceQuery, mode);
   const localized = result ? localizedVerdict(result, priority, t) : null;
   const weatherSummary =
     result && weather.forecast
@@ -347,6 +350,19 @@ function SunSeatApp() {
           new Date(result.departureUtc.getTime() + result.durationMin * 60000),
         )
       : null;
+
+  function applyTrain(service: KnownService) {
+    const nextOrigin = getPlace(service.originId);
+    const nextDest = getPlace(service.destId);
+    if (!nextOrigin || !nextDest) return;
+    setOrigin(nextOrigin);
+    setDestination(nextDest);
+    setDurationMin(clampDuration(service.durationMin));
+    setDurationEdited(true);
+    setTime(service.departureTime);
+    setServiceQuery(`${service.code} · ${service.name}`);
+    setServiceOpen(false);
+  }
 
   function applySaved(route: SavedRoute) {
     const nextOrigin = getPlace(route.originId);
@@ -526,40 +542,68 @@ function SunSeatApp() {
 
       <section className="panel form-panel" id="planner">
         {mode === "train" && (
-          <label className="service-search">
-            {t("trainSearch")}
+          <div className="service-search">
+            <label htmlFor="train-search">{t("trainSearch")}</label>
             <input
+              id="train-search"
               value={serviceQuery}
               placeholder={t("trainSearchPlaceholder")}
-              onChange={(event) => setServiceQuery(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              role="combobox"
+              aria-expanded={serviceOpen && (serviceHits.length > 0 || unknownTrain)}
+              aria-controls="train-search-list"
+              aria-autocomplete="list"
+              onFocus={() => setServiceOpen(true)}
+              onBlur={() => {
+                window.setTimeout(() => setServiceOpen(false), 120);
+              }}
+              onChange={(event) => {
+                setServiceQuery(event.target.value);
+                setServiceOpen(true);
+                setServiceActive(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setServiceOpen(true);
+                  setServiceActive((index) => Math.min(Math.max(serviceHits.length - 1, 0), index + 1));
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setServiceActive((index) => Math.max(0, index - 1));
+                } else if (event.key === "Enter" && serviceHits[serviceActive]) {
+                  event.preventDefault();
+                  applyTrain(serviceHits[serviceActive]);
+                } else if (event.key === "Escape") {
+                  setServiceOpen(false);
+                }
+              }}
             />
-            {serviceHits.length > 0 && (
-              <ul className="suggest static">
-                {serviceHits.map((service) => (
+            {serviceOpen && serviceHits.length > 0 && (
+              <ul className="suggest static" id="train-search-list" role="listbox" aria-label={t("trainSearchAria")}>
+                {serviceHits.map((service, index) => (
                   <li key={service.id}>
                     <button
                       type="button"
-                      onClick={() => {
-                        const nextOrigin = getPlace(service.originId);
-                        const nextDest = getPlace(service.destId);
-                        if (!nextOrigin || !nextDest) return;
-                        setOrigin(nextOrigin);
-                        setDestination(nextDest);
-                        setDurationMin(clampDuration(service.durationMin));
-                        setDurationEdited(true);
-                        setServiceQuery(`${service.code} · ${service.name}`);
-                      }}
+                      className={index === serviceActive ? "active" : ""}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => applyTrain(service)}
                     >
                       <strong>
                         {service.code} · {service.name}
                       </strong>
-                      <span>{t("typicalDuration")}</span>
+                      <span>{t("typicalSchedule", { time: service.departureTime })}</span>
                     </button>
                   </li>
                 ))}
               </ul>
             )}
-          </label>
+            {unknownTrain && (
+              <p className="hint train-miss" role="status">
+                {t("unknownTrain", { code: serviceQuery.trim() })}
+              </p>
+            )}
+          </div>
         )}
 
         <div className="route-row">
@@ -683,6 +727,9 @@ function SunSeatApp() {
                   {recent.map((route) => (
                     <button key={route.id} type="button" onClick={() => applySaved(route)}>
                       {route.originLabel} → {route.destLabel}
+                      <span>
+                        {route.mode === "train" ? t("modeTrain") : route.mode === "bus" ? t("modeBus") : t("modeFlight")}
+                      </span>
                     </button>
                   ))}
                 </div>

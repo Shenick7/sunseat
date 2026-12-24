@@ -1,3 +1,4 @@
+import { getPlace } from "./places";
 import type { TravelMode } from "./types";
 
 export interface SavedRoute {
@@ -32,16 +33,38 @@ function writeList(key: string, items: SavedRoute[]) {
   localStorage.setItem(key, JSON.stringify(items));
 }
 
+function normalizePlaceId(id: string): string {
+  const place = getPlace(id);
+  if (!place) return id.trim().toLowerCase();
+  return (place.corridorKey || place.city || id).trim().toLowerCase();
+}
+
 export function routeId(mode: TravelMode, originId: string, destId: string): string {
-  return `${mode}|${originId}|${destId}`;
+  return `${mode}|${normalizePlaceId(originId)}|${normalizePlaceId(destId)}`;
+}
+
+export function dedupeSavedRoutes(items: SavedRoute[]): SavedRoute[] {
+  const seen = new Set<string>();
+  const unique: SavedRoute[] = [];
+  for (const item of items) {
+    const key = routeId(item.mode, item.originId, item.destId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ ...item, id: key });
+  }
+  return unique;
 }
 
 export function loadRecentRoutes(): SavedRoute[] {
-  return readList(RECENT_KEY);
+  const items = dedupeSavedRoutes(readList(RECENT_KEY)).slice(0, MAX_RECENT);
+  writeList(RECENT_KEY, items);
+  return items;
 }
 
 export function loadFavouriteRoutes(): SavedRoute[] {
-  return readList(FAV_KEY);
+  const items = dedupeSavedRoutes(readList(FAV_KEY)).slice(0, MAX_FAV);
+  writeList(FAV_KEY, items);
+  return items;
 }
 
 export function rememberRoute(route: Omit<SavedRoute, "id" | "savedAt">): SavedRoute[] {
