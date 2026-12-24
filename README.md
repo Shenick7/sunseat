@@ -9,6 +9,10 @@ It tells travellers which window seat — Left or Right — to book for shade, s
 - Train, bus, and flight modes, with Left/Right (and Flight A/F) window calls
 - Popular Indian corridors for a one-tap first result
 - Max shade versus sunrise/sunset view priority
+- Daylight, nighttime, and direct-sunlight durations reported separately
+- Curated corridor geometry with a route source and confidence label
+- Visual seat maps for Indian train, bus, and flight layouts, plus a family seat planner
+- Best departure comparison, delay recalculation, independent return trips, and multi-leg planning
 - Animated top-down cabin view and a journey timeline scrubber
 - Share card PNG, Web Share, and a WhatsApp-ready text summary
 

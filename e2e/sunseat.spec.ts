@@ -111,4 +111,55 @@ test.describe("SunSeat playback and core flows", () => {
     await page.waitForTimeout(700);
     expect(Number(await page.locator("#journey-scrub").inputValue())).toBeGreaterThan(0);
   });
+
+  test("shows honest shade wording, route confidence, seats, and planner tools", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.locator('input[type="date"]').fill("2026-12-24");
+    await page.locator('input[type="time"]').fill("08:00");
+    await expect(page.locator(".verdict-banner")).toBeVisible();
+    await expect(page.locator(".verdict h2")).toContainText(/estimated shade from direct sunlight|Night journey|slightly cooler|Catch|brighter side|best sun views/i);
+    await expect(page.locator(".confidence")).toContainText(/Curated corridor geometry|Great-circle|Estimated geodesic/);
+    await expect(page.getByText("Daylight duration")).toBeVisible();
+    await expect(page.getByText("Nighttime duration")).toBeVisible();
+    await expect(page.getByText("Direct sunlight", { exact: true })).toBeVisible();
+
+    await page.getByRole("tab", { name: "Seats" }).click();
+    await expect(page.locator(".seat-panel")).toContainText(/either direction/i);
+    await page.locator(".seat-controls select").nth(1).selectOption("3");
+    await expect(page.locator(".seat.fam").first()).toBeVisible();
+    const lastSeat = page.locator(".seat-row").first().locator(".seat").last();
+    await expect(lastSeat).toBeVisible();
+    const clipped = await lastSeat.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.right > window.innerWidth - 8 || rect.width < 18;
+    });
+    expect(clipped).toBe(false);
+
+    await page.getByRole("tab", { name: "Plan tools" }).click();
+    await page.getByRole("button", { name: "+30m" }).click();
+    await expect(page.locator('input[type="time"]').first()).toHaveValue("08:30");
+    await expect(page.getByText("Compare times on this route")).toBeVisible();
+    await expect(page.getByText("Calculate the way back on its own")).toBeVisible();
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test("searches station codes and train numbers", async ({ page }) => {
+    await page.goto("/");
+    const from = page.locator(".place-field input").nth(0);
+    await from.fill("NDLS");
+    await page.locator(".suggest button").first().click();
+    await expect(from).toHaveValue(/NDLS|New Delhi/i);
+    await page.getByPlaceholder("12621, Tamil Nadu Express, 52453").fill("12621");
+    await page.getByRole("button", { name: /12621/ }).click();
+    await expect(page.locator(".verdict h2")).toBeVisible();
+  });
 });

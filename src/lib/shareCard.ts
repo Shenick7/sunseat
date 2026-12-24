@@ -119,13 +119,13 @@ export async function renderShareCard(result: JourneyResult, priority: Priority)
     });
 
   const barTop = 640;
-  drawBar(ctx, "Left shade", result.leftShadePct, 64, barTop, result.verdict.side === "left");
-  drawBar(ctx, "Right shade", result.rightShadePct, 64, barTop + 110, result.verdict.side === "right");
+  drawBar(ctx, "Left · estimated shade from direct sun", result.leftShadePct, 64, barTop, result.verdict.side === "left");
+  drawBar(ctx, "Right · estimated shade from direct sun", result.rightShadePct, 64, barTop + 110, result.verdict.side === "right");
 
   ctx.fillStyle = "#1c2b33";
   ctx.font = "600 24px Inter, sans-serif";
   ctx.fillText(
-    `Harsh sun   Left ${Math.round(result.leftHarshMin)} min    Right ${Math.round(result.rightHarshMin)} min`,
+    `Daylight ${Math.round(result.daylightMin)} min   Night ${Math.round(result.nighttimeMin)} min   Direct sun L ${Math.round(result.leftDirectSunMin)} / R ${Math.round(result.rightDirectSunMin)}`,
     64,
     880,
   );
