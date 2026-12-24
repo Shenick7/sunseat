@@ -65,9 +65,17 @@ export async function renderShareCard(result: JourneyResult, priority: Priority)
   ctx.fillText("A Shenick Jain Product", 64, 118);
 
   ctx.fillStyle = "#f6f1e7";
-  ctx.font = "700 52px Fraunces, Georgia, serif";
   const route = `${result.origin.city}  →  ${result.destination.city}`;
-  ctx.fillText(route, 64, 178);
+  let routeSize = 52;
+  ctx.font = `700 ${routeSize}px Fraunces, Georgia, serif`;
+  while (routeSize > 28 && ctx.measureText(route).width > 952) {
+    routeSize -= 2;
+    ctx.font = `700 ${routeSize}px Fraunces, Georgia, serif`;
+  }
+  const routeLines = wrapText(ctx, route, 952);
+  routeLines.slice(0, 2).forEach((line, index) => {
+    ctx.fillText(line, 64, 168 + index * (routeSize + 6));
+  });
 
   const modeLabel = result.mode === "flight" ? "Flight" : result.mode === "bus" ? "Bus" : "Train";
   ctx.fillStyle = "#1c2b33";
@@ -104,7 +112,11 @@ export async function renderShareCard(result: JourneyResult, priority: Priority)
   ctx.fillStyle = "#3d4c57";
   ctx.font = "500 24px Inter, sans-serif";
   const detailY = 456 + Math.min(2, headlineLines.length) * 50 + 8;
-  ctx.fillText(result.verdict.detail, 84, Math.min(detailY, 560));
+  wrapText(ctx, result.verdict.detail, 900)
+    .slice(0, 2)
+    .forEach((line, index) => {
+      ctx.fillText(line, 84, Math.min(detailY, 548) + index * 30);
+    });
 
   const barTop = 640;
   drawBar(ctx, "Left shade", result.leftShadePct, 64, barTop, result.verdict.side === "left");
@@ -133,7 +145,11 @@ export async function renderShareCard(result: JourneyResult, priority: Priority)
     );
     ctx.font = "500 24px Inter, sans-serif";
     ctx.fillStyle = "#3d4c57";
-    ctx.fillText(`Sun on the ${side}, near ${event.placeLabel}`, 84, 1014);
+    wrapText(ctx, `Sun on the ${side}, near ${event.placeLabel}`, 900)
+      .slice(0, 2)
+      .forEach((line, index) => {
+        ctx.fillText(line, 84, 1014 + index * 28);
+      });
   } else {
     ctx.fillText("No sunrise or sunset on this run", 84, 990);
   }
@@ -205,6 +221,9 @@ export function downloadBlob(blob: Blob, filename: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

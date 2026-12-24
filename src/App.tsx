@@ -15,6 +15,7 @@ import { downloadBlob, renderShareCard } from "./lib/shareCard";
 import {
   addDaysIso,
   formatClock,
+  formatDateLabel,
   formatDuration,
   isoDateInZone,
   parseIsoDate,
@@ -29,7 +30,7 @@ const MODES: { id: TravelMode; label: string }[] = [
   { id: "flight", label: "Flight" },
 ];
 
-function adaptPlace(place: Place, mode: TravelMode): Place {
+function adaptPlace(place: Place, mode: TravelMode): Place | null {
   if (place.modes.includes(mode)) return place;
   const sameCity = PLACES.filter((item) => item.corridorKey === place.corridorKey && item.modes.includes(mode));
   const preferred =
@@ -38,7 +39,16 @@ function adaptPlace(place: Place, mode: TravelMode): Place {
       : mode === "train"
         ? sameCity.find((item) => item.kind === "station")
         : sameCity.find((item) => item.kind === "city");
-  return preferred ?? sameCity[0] ?? place;
+  return preferred ?? sameCity[0] ?? null;
+}
+
+const MIN_DURATION_MIN = 15;
+const MAX_DURATION_MIN = 1800;
+const PLAYBACK_MS = 12000;
+
+function clampDuration(value: number): number {
+  if (!Number.isFinite(value)) return MIN_DURATION_MIN;
+  return Math.min(MAX_DURATION_MIN, Math.max(MIN_DURATION_MIN, value));
 }
 
 function sensibleDeparture(timeZone: string): { date: string; time: string } {
@@ -88,11 +98,14 @@ export default function App() {
   const [time, setTime] = useState(initialSchedule.time);
   const [durationMin, setDurationMin] = useState(estimateDurationMin(initialDistance, "train"));
   const [durationEdited, setDurationEdited] = useState(false);
+  const [durationDraft, setDurationDraft] = useState<string | null>(null);
   const [priority, setPriority] = useState<Priority>("shade");
   const [scrub, setScrub] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [shareNote, setShareNote] = useState("");
   const playRef = useRef<number | null>(null);
+  const scrubRef = useRef(0);
+  const resultRef = useRef<JourneyResult | null>(null);
 
   const distanceKm = origin && destination ? routeDistanceKm(origin, destination, mode) : 0;
   const routeKey = `${origin?.id ?? ""}|${destination?.id ?? ""}|${mode}`;
@@ -100,16 +113,20 @@ export default function App() {
   if (routeKey !== seenRoute) {
     setSeenRoute(routeKey);
     setDurationEdited(false);
+    setDurationDraft(null);
   }
-  const activeDuration =
-    durationEdited || !origin || !destination ? durationMin : estimateDurationMin(distanceKm, mode);
+  const activeDuration = clampDuration(
+    durationEdited || !origin || !destination ? durationMin : estimateDurationMin(distanceKm, mode),
+  );
+  const scheduleValid = Boolean(date) && Boolean(time) && !Number.isNaN(parseIsoDate(date).year);
 
   const result = useMemo(() => {
     if (!origin || !destination) return null;
     if (origin.id === destination.id || (origin.lat === destination.lat && origin.lon === destination.lon)) return null;
+    if (!origin.modes.includes(mode) || !destination.modes.includes(mode)) return null;
     const { year, month, day } = parseIsoDate(date);
     const [hour, minute] = time.split(":").map(Number);
-    if (!year || Number.isNaN(hour)) return null;
+    if (!year || !month || !day || Number.isNaN(hour) || Number.isNaN(minute)) return null;
     const departureUtc = zonedTimeToUtc(year, month, day, hour, minute || 0, origin.tz);
     return analyzeJourney({
       mode,
@@ -120,7 +137,6 @@ export default function App() {
       priority,
     });
   }, [origin, destination, date, time, activeDuration, mode, priority]);
-
   const journeyKey = result
     ? `${result.origin.id}|${result.destination.id}|${result.departureUtc.getTime()}|${result.durationMin}|${mode}`
     : "";
@@ -132,27 +148,45 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!playing || !result) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    scrubRef.current = scrub;
+  }, [scrub]);
+
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
+
+  useEffect(() => {
+    if (!playing) return;
+    const journey = resultRef.current;
+    if (!journey) {
+      setPlaying(false);
+      return;
+    }
     let last = performance.now();
     const tick = (now: number) => {
-      const delta = now - last;
+      const current = resultRef.current;
+      if (!current) {
+        setPlaying(false);
+        return;
+      }
+      const delta = Math.max(0, now - last);
       last = now;
-      setScrub((current) => {
-        const next = current + (delta / 8000) * result.durationMin;
-        if (next >= result.durationMin) {
-          setPlaying(false);
-          return result.durationMin;
-        }
-        return next;
-      });
+      const next = Math.min(current.durationMin, scrubRef.current + (delta / PLAYBACK_MS) * current.durationMin);
+      scrubRef.current = next;
+      setScrub(next);
+      if (next >= current.durationMin) {
+        setPlaying(false);
+        playRef.current = null;
+        return;
+      }
       playRef.current = requestAnimationFrame(tick);
     };
     playRef.current = requestAnimationFrame(tick);
     return () => {
-      if (playRef.current) cancelAnimationFrame(playRef.current);
+      if (playRef.current != null) cancelAnimationFrame(playRef.current);
+      playRef.current = null;
     };
-  }, [playing, result]);
+  }, [playing]);
 
   const live = result
     ? sampleAt(result.path, result.departureUtc, result.durationMin, scrub, result.origin.city, result.origin, result.destination)
@@ -296,13 +330,23 @@ export default function App() {
             Duration (min)
             <input
               type="number"
-              min={15}
-              max={1800}
+              min={MIN_DURATION_MIN}
+              max={MAX_DURATION_MIN}
               step={5}
-              value={activeDuration}
+              value={durationDraft ?? String(activeDuration)}
               onChange={(event) => {
+                const raw = event.target.value;
                 setDurationEdited(true);
-                setDurationMin(Math.max(15, Number(event.target.value) || 15));
+                setDurationDraft(raw);
+                const parsed = Number(raw);
+                if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= MIN_DURATION_MIN && parsed <= MAX_DURATION_MIN) {
+                  setDurationMin(parsed);
+                }
+              }}
+              onBlur={() => {
+                const raw = durationDraft ?? String(activeDuration);
+                setDurationMin(clampDuration(raw.trim() === "" ? MIN_DURATION_MIN : Number(raw)));
+                setDurationDraft(null);
               }}
             />
           </label>
@@ -326,7 +370,17 @@ export default function App() {
 
       {!result && (
         <section className="panel empty">
-          <h2>Choose two different places</h2>
+          <h2>
+            {!origin || !destination
+              ? "Choose two places"
+              : origin.id === destination.id || (origin.lat === destination.lat && origin.lon === destination.lon)
+                ? "Choose two different places"
+                : !origin.modes.includes(mode) || !destination.modes.includes(mode)
+                  ? "That route is not available for this travel mode"
+                  : !scheduleValid
+                    ? "Choose a departure date and time"
+                    : "Choose two different places"}
+          </h2>
           <p>Search a city, railway station code, or airport code. Popular corridors above fill this in with one tap.</p>
         </section>
       )}
@@ -378,10 +432,64 @@ export default function App() {
                 <p className="eyebrow">Cabin sun view</p>
                 <h2>
                   {formatClock(live.utc, result.displayTz)}
+                  {isoDateInZone(live.utc, result.displayTz) !== isoDateInZone(result.departureUtc, result.displayTz) ? (
+                    <span className="place-now">{formatDateLabel(live.utc, result.displayTz)}</span>
+                  ) : null}
                   <span className="place-now">{live.placeLabel}</span>
                 </h2>
               </div>
               <p className="live-side">{classLabel(live.klass)}</p>
+            </div>
+            <div className="timeline">
+              <div className="timeline-controls">
+                <button
+                  type="button"
+                  className="play"
+                  aria-label={playing ? "Pause journey playback" : "Play journey playback"}
+                  onClick={() => {
+                    if (!result) return;
+                    if (playing) {
+                      setPlaying(false);
+                      return;
+                    }
+                    if (scrub >= result.durationMin) {
+                      scrubRef.current = 0;
+                      setScrub(0);
+                    }
+                    setPlaying(true);
+                  }}
+                >
+                  {playing ? "Pause" : "Play"}
+                </button>
+                <span>
+                  {formatClock(result.departureUtc, result.displayTz)} →{" "}
+                  {formatClock(new Date(result.departureUtc.getTime() + result.durationMin * 60000), result.displayTz)}
+                </span>
+              </div>
+              <label className="scrub-label" htmlFor="journey-scrub">
+                Journey timeline
+              </label>
+              <input
+                id="journey-scrub"
+                type="range"
+                min={0}
+                max={result.durationMin}
+                step={1}
+                value={Math.round(scrub)}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  setPlaying(false);
+                  setScrub(next);
+                }}
+              />
+              <div className="strips" aria-hidden="true">
+                <Strip result={result} side="left" />
+                <Strip result={result} side="right" />
+              </div>
+              <div className="strip-legend">
+                <span>Left</span>
+                <span>Right</span>
+              </div>
             </div>
             <CabinView mode={mode} sample={live} />
             <dl className="readout">
@@ -406,48 +514,6 @@ export default function App() {
                 <dd>{live.rightShaded ? "Shaded" : "In sun"}</dd>
               </div>
             </dl>
-
-            <div className="timeline">
-              <div className="timeline-controls">
-                <button
-                  type="button"
-                  className="play"
-                  onClick={() => {
-                    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-                    setPlaying((value) => !value);
-                  }}
-                >
-                  {playing ? "Pause" : "Play"}
-                </button>
-                <span>
-                  {formatClock(result.departureUtc, result.displayTz)} →{" "}
-                  {formatClock(new Date(result.departureUtc.getTime() + result.durationMin * 60000), result.displayTz)}
-                </span>
-              </div>
-              <label className="scrub-label" htmlFor="journey-scrub">
-                Journey timeline
-              </label>
-              <input
-                id="journey-scrub"
-                type="range"
-                min={0}
-                max={result.durationMin}
-                step={1}
-                value={Math.round(scrub)}
-                onChange={(event) => {
-                  setPlaying(false);
-                  setScrub(Number(event.target.value));
-                }}
-              />
-              <div className="strips" aria-hidden="true">
-                <Strip result={result} side="left" />
-                <Strip result={result} side="right" />
-              </div>
-              <div className="strip-legend">
-                <span>Left</span>
-                <span>Right</span>
-              </div>
-            </div>
           </section>
 
           <section className="panel share-panel">

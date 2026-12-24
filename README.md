@@ -18,6 +18,7 @@ It tells travellers which window seat — Left or Right — to book for shade, s
 npm install
 npm run dev
 npm test
+npm run test:e2e
 npm run typecheck
 npm run lint
 npm run build
