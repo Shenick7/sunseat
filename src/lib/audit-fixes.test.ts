@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { analyzeJourney, estimateDurationMin } from "./journey";
+import { applyDelayToDateTime, departureUtcFromLocal } from "./planner";
+import { parseShareParams } from "./shareUrl";
+import { isRealIsoDate, zonedTimeToUtc, zonedParts } from "./time";
+import { midpoint } from "./weather";
+import { PLACES } from "./places";
+
+const place = (id: string) => PLACES.find((p) => p.id === id)!;
+
+describe("audit fixes 2026-12-24", () => {
+  it("delay across midnight advances the date", () => {
+    expect(applyDelayToDateTime("2026-12-24", "23:30", 60)).toEqual({ date: "2026-12-25", time: "00:30" });
+    expect(applyDelayToDateTime("2026-12-24", "08:00", 90.5).time).toBe("09:31");
+  });
+
+  it("rejects impossible dates and times", () => {
+    expect(isRealIsoDate("2026-02-31")).toBe(false);
+    expect(isRealIsoDate("2026-02-28")).toBe(true);
+    expect(departureUtcFromLocal("2026-02-31", "08:00", "Asia/Kolkata")).toBeNull();
+    expect(departureUtcFromLocal("2026-12-24", "25:99", "Asia/Kolkata")).toBeNull();
+    const shared = parseShareParams("?date=2026-02-31&time=99:99&dur=2955");
+    expect(shared?.date).toBeUndefined();
+    expect(shared?.time).toBeUndefined();
+    expect(shared?.durationMin).toBe(2955); // >30h journeys no longer truncated
+  });
+
+  it("DST gap shifts forward, never backwards", () => {
+    const utc = zonedTimeToUtc(2026, 3, 8, 2, 30, "America/New_York");
+    const parts = zonedParts(utc, "America/New_York");
+    expect(parts.hour).toBeGreaterThanOrEqual(3);
+  });
+
+  it("weather midpoint crosses the antimeridian correctly", () => {
+    const mid = midpoint({ lat: 35.7, lon: 139.7 }, { lat: 37.6, lon: -122.4 });
+    expect(Math.abs(mid.lon)).toBeGreaterThan(150);
+  });
+
+  it("estimated duration is monotonic in distance", () => {
+    for (const mode of ["train", "bus"] as const) {
+      let prev = 0;
+      for (let km = 20; km <= 2000; km += 20) {
+        const mins = estimateDurationMin(km, mode);
+        expect(mins).toBeGreaterThanOrEqual(prev - 15); // 15-min rounding slack
+        prev = mins;
+      }
+    }
+  });
+
+  it("shade percentage counts daylight only, not night", () => {
+    const result = analyzeJourney({
+      mode: "train",
+      origin: place("city-chennai"),
+      destination: place("city-bengaluru"),
+      departureUtc: departureUtcFromLocal("2026-12-24", "20:00", "Asia/Kolkata")!,
+      durationMin: 720,
+      priority: "shade",
+    });
+    // Mostly night: the side facing the short daylight sun must not hide
+    // behind night dilution — gap between sides stays meaningful.
+    expect(Math.abs(result.leftShadePct - result.rightShadePct)).toBeGreaterThan(20);
+  });
+});

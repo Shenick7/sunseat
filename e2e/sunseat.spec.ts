@@ -158,7 +158,7 @@ test.describe("SunSeat playback and core flows", () => {
     await from.fill("NDLS");
     await page.locator(".suggest button").first().click();
     await expect(from).toHaveValue(/NDLS|New Delhi/i);
-    await page.getByPlaceholder("12609, Lalbagh, Tamil Nadu Express").fill("12621");
+    await page.getByPlaceholder("12621, Lalbagh, Tamil Nadu Express").fill("12621");
     await page.getByRole("button", { name: /12621/ }).click();
     await expect(page.locator(".verdict h2")).toBeVisible();
   });
@@ -207,14 +207,14 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
     await expect(page.locator(".seat-panel")).toContainText("1F");
   });
 
-  test("auto-fills 12609 and explains unknown train numbers", async ({ page }) => {
+  test("route-preset fills 12621 and explains unknown train numbers", async ({ page }) => {
     await page.goto("/");
-    const search = page.getByPlaceholder("12609, Lalbagh, Tamil Nadu Express");
-    await search.fill("12609");
-    await expect(page.getByRole("button", { name: /12609/ })).toBeVisible();
-    await page.getByRole("button", { name: /12609/ }).click();
+    const search = page.getByPlaceholder("12621, Lalbagh, Tamil Nadu Express");
+    await search.fill("12621");
+    await expect(page.getByRole("button", { name: /12621/ })).toBeVisible();
+    await page.getByRole("button", { name: /12621/ }).click();
     await expect(page.locator(".place-field input").nth(0)).toHaveValue(/MAS|Chennai/i);
-    await expect(page.locator(".place-field input").nth(1)).toHaveValue(/MYS|Mysuru/i);
+    await expect(page.locator(".place-field input").nth(1)).toHaveValue(/NDLS|New Delhi/i);
     await expect(page.locator(".verdict h2")).toBeVisible();
 
     await search.fill("99999");

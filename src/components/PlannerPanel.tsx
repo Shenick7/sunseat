@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useI18n } from "../i18n/I18nContext";
 import { estimateDurationMin, routeDistanceKm, type JourneyResult } from "../lib/journey";
 import {
-  applyDelayMinutes,
+  applyDelayToDateTime,
   compareDepartureTimes,
   DEFAULT_COMPARE_TIMES,
   planMultiLeg,
@@ -22,7 +22,7 @@ interface PlannerPanelProps {
   time: string;
   durationMin: number;
   priority: Priority;
-  onApplyTime: (time: string) => void;
+  onApplyTime: (time: string, date?: string) => void;
 }
 
 export function PlannerPanel({
@@ -83,7 +83,7 @@ export function PlannerPanel({
         <h2>{t("shiftDeparture")}</h2>
         <div className="chip-row">
           {[15, 30, 60, 90].map((mins) => (
-            <button key={mins} type="button" onClick={() => onApplyTime(applyDelayMinutes(time, mins))}>
+            <button key={mins} type="button" onClick={() => { const n = applyDelayToDateTime(date, time, mins); onApplyTime(n.time, n.date); }}>
               +{mins}m
             </button>
           ))}
@@ -99,7 +99,7 @@ export function PlannerPanel({
           </label>
           <button
             type="button"
-            onClick={() => onApplyTime(applyDelayMinutes(time, Number(customDelay) || 0))}
+            onClick={() => { const n = applyDelayToDateTime(date, time, Number(customDelay) || 0); onApplyTime(n.time, n.date); }}
           >
             {t("applyDelay")}
           </button>

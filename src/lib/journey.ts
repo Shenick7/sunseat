@@ -98,7 +98,7 @@ export interface JourneyInput {
   cruiseAltitudeM?: number;
 }
 
-const SAMPLE_STEP_MIN = 10;
+const SAMPLE_STEP_MIN = 5;
 const OVERHEAD_ELEVATION = 62;
 const HARSH_ELEVATION = 28;
 
@@ -107,10 +107,11 @@ export function estimateDurationMin(distanceKm: number, mode: TravelMode): numbe
   if (mode === "flight") {
     hours = Math.max(0.75, distanceKm / 780 + 0.55);
   } else if (mode === "train") {
-    const speed = distanceKm < 180 ? 42 : distanceKm < 500 ? 52 : 58;
+    // Smooth speed curve — tier jumps made longer routes estimate shorter.
+    const speed = 40 + 20 * (1 - Math.exp(-distanceKm / 350));
     hours = Math.max(0.75, distanceKm / speed);
   } else {
-    const speed = distanceKm < 120 ? 38 : distanceKm < 400 ? 46 : 50;
+    const speed = 36 + 16 * (1 - Math.exp(-distanceKm / 300));
     hours = Math.max(0.6, distanceKm / speed);
   }
   return Math.max(30, Math.round((hours * 60) / 15) * 15);
@@ -256,7 +257,7 @@ function findHorizonCrossing(
 }
 
 function windowName(mode: TravelMode, side: WindowSide): string {
-  if (mode === "flight") return side === "left" ? "Window A (Left)" : "Window F (Right)";
+  if (mode === "flight") return side === "left" ? "Left window (A on most aircraft)" : "Right window (letter varies by aircraft)";
   return side === "left" ? "LEFT Window" : "RIGHT Window";
 }
 
@@ -345,7 +346,7 @@ function buildVerdict(
 }
 
 export function analyzeJourney(input: JourneyInput): JourneyResult {
-  const durationMin = Math.min(1800, Math.max(15, input.durationMin));
+  const durationMin = Math.min(4320, Math.max(15, input.durationMin));
   const geometry = resolveRouteGeometry(input.origin, input.destination, input.mode);
   const path = buildJourneyPath(input.origin, input.destination, input.mode);
   const displayTz = input.origin.tz;
@@ -395,8 +396,10 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
       cruiseAltitudeM,
     );
     total += dt;
-    if (mid.leftShaded) leftShade += dt;
-    if (mid.rightShaded) rightShade += dt;
+    if (mid.elevation >= horizon) {
+      if (mid.leftShaded) leftShade += dt;
+      if (mid.rightShaded) rightShade += dt;
+    }
     if (mid.klass === "left-sun" && mid.elevation > 0 && mid.elevation < HARSH_ELEVATION) leftHarsh += dt;
     if (mid.klass === "right-sun" && mid.elevation > 0 && mid.elevation < HARSH_ELEVATION) rightHarsh += dt;
     if (mid.klass === "left-sun") leftDirect += dt;
@@ -406,8 +409,9 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
     else nighttime += dt;
   }
 
-  const leftShadePct = total === 0 ? 100 : (leftShade / total) * 100;
-  const rightShadePct = total === 0 ? 100 : (rightShade / total) * 100;
+  // Shade % is of daylight only — night must not inflate it.
+  const leftShadePct = daylight === 0 ? 100 : (leftShade / daylight) * 100;
+  const rightShadePct = daylight === 0 ? 100 : (rightShade / daylight) * 100;
 
   const events: SunEvent[] = [];
   for (let i = 0; i < samples.length - 1; i += 1) {
@@ -441,7 +445,7 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
       path,
       input.departureUtc,
       durationMin,
-      Math.min(durationMin, at + (rising ? 8 : -8)),
+      Math.min(durationMin, at + (rising ? 2 : -2)),
       input.origin.city,
       input.origin,
       input.destination,

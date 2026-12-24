@@ -222,7 +222,8 @@ function samplePath(path: SampledPath, durationMin: number, samples: JourneySamp
 
 export function scenicOpportunities(result: JourneyResult): ScenicOpportunity[] {
   const features = featuresForRoute(result.origin.corridorKey, result.destination.corridorKey, result.mode);
-  const pathSamples = samplePath(result.path, result.durationMin, result.samples);
+  const daylightSamples = result.samples.filter((sample) => sample.elevation >= CIVIL_TWILIGHT_ELEVATION);
+  const pathSamples = samplePath(result.path, result.durationMin, daylightSamples);
   const opportunities: ScenicOpportunity[] = [];
 
   for (const feature of features) {

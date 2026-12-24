@@ -3,13 +3,13 @@ import { getPlace, searchPlaces } from "./places";
 import { isUnknownTrainNumber, KNOWN_SERVICES, knownTrainCount, searchServices } from "./trains";
 
 describe("expanded train directory", () => {
-  it("includes at least 60 verified trains and finds 12609", () => {
+  it("includes at least 60 verified trains and finds 12621", () => {
     expect(knownTrainCount()).toBeGreaterThanOrEqual(60);
-    const hit = searchServices("12609", "train")[0];
-    expect(hit?.code).toBe("12609");
+    const hit = searchServices("12621", "train")[0];
+    expect(hit?.code).toBe("12621");
     expect(hit?.originId).toBe("station-mas");
-    expect(hit?.destId).toBe("station-mys");
-    expect(hit?.name).toMatch(/Mysuru/i);
+    expect(hit?.destId).toBe("station-ndls");
+    expect(hit?.name).toMatch(/Tamil Nadu/i);
     expect(searchServices("Lalbagh", "train")[0]?.code).toMatch(/1260[78]/);
     expect(searchServices("12621", "train")[0]?.name).toMatch(/Tamil Nadu/i);
   });
@@ -30,7 +30,7 @@ describe("expanded train directory", () => {
 
   it("flags unknown 4-5 digit train numbers instead of failing silently", () => {
     expect(isUnknownTrainNumber("99999", "train")).toBe(true);
-    expect(isUnknownTrainNumber("12609", "train")).toBe(false);
+    expect(isUnknownTrainNumber("12621", "train")).toBe(false);
     expect(isUnknownTrainNumber("Lalbagh", "train")).toBe(false);
   });
 });

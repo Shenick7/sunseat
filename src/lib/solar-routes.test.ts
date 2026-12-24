@@ -125,11 +125,11 @@ describe("overnight journeys and IST", () => {
 });
 
 describe("duration and relative geometry guards", () => {
-  it("clamps journey duration into the supported 15–1800 minute window", () => {
+  it("clamps journey duration into the supported 15–4320 minute window", () => {
     const short = run("station-mas", "station-sbc", "train", "2026-12-24", "08:00", 5);
     const long = run("station-mas", "station-sbc", "train", "2026-12-24", "08:00", 5000);
     expect(short.durationMin).toBe(15);
-    expect(long.durationMin).toBe(1800);
+    expect(long.durationMin).toBe(4320);
   });
 
   it("classifies a sun nearly opposite the heading as behind", () => {

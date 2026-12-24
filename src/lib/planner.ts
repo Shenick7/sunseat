@@ -1,5 +1,5 @@
 import { analyzeJourney, type JourneyResult } from "./journey";
-import { parseIsoDate, zonedTimeToUtc } from "./time";
+import { isRealIsoDate, parseIsoDate, zonedTimeToUtc } from "./time";
 import type { Place, Priority, TravelMode } from "./types";
 
 export const DEFAULT_COMPARE_TIMES = ["06:00", "08:00", "12:00", "16:00", "20:00"];
@@ -27,7 +27,7 @@ export interface LegInput {
 export function departureUtcFromLocal(date: string, time: string, timeZone: string): Date | null {
   const { year, month, day } = parseIsoDate(date);
   const [hour, minute] = time.split(":").map(Number);
-  if (!year || !month || !day || Number.isNaN(hour) || Number.isNaN(minute)) return null;
+  if (!isRealIsoDate(date) || Number.isNaN(hour) || Number.isNaN(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
   return zonedTimeToUtc(year, month, day, hour, minute || 0, timeZone);
 }
 
@@ -58,8 +58,10 @@ export function compareDepartureTimes(options: {
   if (slots.length === 0) return slots;
 
   const scored = slots.map((slot) => {
-    const shade = Math.max(slot.result.leftShadePct, slot.result.rightShadePct);
-    const harsh = Math.min(slot.result.leftHarshMin, slot.result.rightHarshMin);
+    const leftScore = slot.result.leftShadePct - slot.result.leftHarshMin * 0.15;
+    const rightScore = slot.result.rightShadePct - slot.result.rightHarshMin * 0.15;
+    const shade = Math.max(leftScore, rightScore);
+    const harsh = 0;
     const nightBonus = slot.result.daylightMin < 1 ? 8 : 0;
     const viewBonus = options.priority === "views" ? slot.result.events.length * 6 : 0;
     return { slot, score: shade - harsh * 0.15 + nightBonus + viewBonus };
@@ -72,10 +74,19 @@ export function compareDepartureTimes(options: {
 export function applyDelayMinutes(time: string, delayMin: number): string {
   const [hour, minute] = time.split(":").map(Number);
   if (Number.isNaN(hour) || Number.isNaN(minute)) return time;
-  const total = ((hour * 60 + minute + delayMin) % 1440 + 1440) % 1440;
+  const total = ((hour * 60 + minute + Math.round(delayMin)) % 1440 + 1440) % 1440;
   const nextHour = Math.floor(total / 60);
   const nextMinute = total % 60;
   return `${String(nextHour).padStart(2, "0")}:${String(nextMinute).padStart(2, "0")}`;
+}
+
+/** Delay that also advances the date when it crosses midnight. */
+export function applyDelayToDateTime(dateIso: string, time: string, delayMin: number): { date: string; time: string } {
+  const [y, mo, d] = dateIso.split("-").map(Number);
+  const [h, m] = time.split(":").map(Number);
+  const dt = new Date(Date.UTC(y, (mo || 1) - 1, d || 1, h || 0, m || 0) + Math.round(delayMin) * 60000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return { date: `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`, time: `${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}` };
 }
 
 export function planReturnJourney(options: {

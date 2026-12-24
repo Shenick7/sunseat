@@ -22,7 +22,8 @@ function readList(key: string): SavedRoute[] {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as SavedRoute[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((i) => i && typeof i.originId === "string" && typeof i.destId === "string" && ["train","bus","flight"].includes(i.mode));
   } catch {
     return [];
   }
@@ -30,7 +31,7 @@ function readList(key: string): SavedRoute[] {
 
 function writeList(key: string, items: SavedRoute[]) {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(key, JSON.stringify(items));
+  try { localStorage.setItem(key, JSON.stringify(items)); } catch { /* optional */ }
 }
 
 function normalizePlaceId(id: string): string {

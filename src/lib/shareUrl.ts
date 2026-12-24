@@ -1,3 +1,4 @@
+import { isRealIsoDate } from "./time";
 import type { Priority, TravelMode } from "./types";
 
 export interface ShareTripState {
@@ -48,9 +49,9 @@ export function parseShareParams(search: string): Partial<ShareTripState> | null
   if (mode && MODES.has(mode as TravelMode)) next.mode = mode as TravelMode;
   if (originId) next.originId = originId;
   if (destId) next.destId = destId;
-  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) next.date = date;
-  if (time && /^\d{2}:\d{2}$/.test(time)) next.time = time;
-  if (Number.isFinite(duration) && duration >= 15 && duration <= 1800) next.durationMin = duration;
+  if (date && isRealIsoDate(date)) next.date = date;
+  if (time && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)) next.time = time;
+  if (Number.isFinite(duration) && duration >= 15 && duration <= 4320) next.durationMin = duration;
   if (priority && PRIORITIES.has(priority as Priority)) next.priority = priority as Priority;
   if (layoutId) next.layoutId = layoutId;
   return Object.keys(next).length ? next : null;

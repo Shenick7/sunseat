@@ -101,7 +101,7 @@ describe("route geometry and confidence", () => {
   it("labels unknown surface pairs as estimated geodesic routes", () => {
     const geometry = resolveRouteGeometry(place("city-jaipur"), place("city-kochi"), "bus");
     expect(geometry.source).toBe("estimated-geodesic");
-    expect(geometry.label).toBe("Estimated geodesic route · Medium");
+    expect(geometry.label).toBe("Estimated geodesic route · Estimated");
   });
 
   it("changes heading along a curved corridor rather than a single straight line", () => {

@@ -508,8 +508,8 @@ export function resolveRouteGeometry(origin: Place, destination: Place, mode: Tr
   return {
     waypoints: [],
     source: "estimated-geodesic",
-    confidence: "Medium",
-    label: "Estimated geodesic route · Medium",
+    confidence: "Estimated",
+    label: "Estimated geodesic route · Estimated",
     notes: [
       "No curated corridor is stored for this pair, so SunSeat uses a labelled geodesic estimate between the two places.",
     ],

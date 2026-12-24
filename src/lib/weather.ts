@@ -43,10 +43,13 @@ export function roundCoord(value: number): number {
 }
 
 export function midpoint(a: { lat: number; lon: number }, b: { lat: number; lon: number }): { lat: number; lon: number } {
-  return {
-    lat: roundCoord((a.lat + b.lat) / 2),
-    lon: roundCoord((a.lon + b.lon) / 2),
-  };
+  // Great-circle midpoint (naive averaging breaks across the antimeridian).
+  const rad = Math.PI / 180;
+  const lat1 = a.lat * rad, lat2 = b.lat * rad, dLon = (b.lon - a.lon) * rad;
+  const bx = Math.cos(lat2) * Math.cos(dLon), by = Math.cos(lat2) * Math.sin(dLon);
+  const lat = Math.atan2(Math.sin(lat1) + Math.sin(lat2), Math.hypot(Math.cos(lat1) + bx, by));
+  const lon = a.lon * rad + Math.atan2(by, Math.cos(lat1) + bx);
+  return { lat: roundCoord(lat / rad), lon: roundCoord(((lon / rad + 540) % 360) - 180) };
 }
 
 export function weatherCacheKey(lat: number, lon: number): string {
@@ -159,7 +162,7 @@ export function nearestHour(forecast: WeatherForecast, utc: Date): HourlyWeather
   if (forecast.hours.length === 0) return null;
   const target = utc.getTime();
   let best = forecast.hours[0];
-  let bestDelta = Math.abs(Date.parse(`${best.timeUtc}Z`) - target);
+  let bestDelta = Math.abs(Date.parse(best.timeUtc.endsWith("Z") ? best.timeUtc : `${best.timeUtc}Z`) - target);
   for (const hour of forecast.hours) {
     const stamp = hour.timeUtc.endsWith("Z") ? hour.timeUtc : `${hour.timeUtc}Z`;
     const delta = Math.abs(Date.parse(stamp) - target);
@@ -218,7 +221,7 @@ export function summariseJourneyWeather(forecast: WeatherForecast, start: Date, 
     maxUvIndex: uvs.length ? Math.max(...uvs) : null,
     maxPrecipProbPct: rains.length ? Math.max(...rains) : null,
     minVisibilityM: minVis,
-    dominantCode: codes[0] ?? null,
+    dominantCode: codes.length ? [...new Set(codes)].sort((x,y)=>codes.filter(c=>c===y).length-codes.filter(c=>c===x).length)[0] : null,
     fogLikely,
     cloudSoftensSun: meanCloud != null && meanCloud >= 60,
   };

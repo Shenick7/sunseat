@@ -24,7 +24,6 @@ type TrainRow = [
 
 /** Typical booked corridors. Times and durations are published-style estimates, not live running times. */
 const TRAIN_ROWS: TrainRow[] = [
-  ["12609", "MGR Chennai Central – Mysuru SF Express", "station-mas", "station-mys", 430, "13:30", "chennai mysuru sf|mysore express"],
   ["12610", "Mysuru – MGR Chennai Central SF Express", "station-mys", "station-mas", 430, "21:15", "mysuru chennai sf"],
   ["12607", "Lalbagh SF Express", "station-mas", "station-sbc", 370, "15:30", "lalbagh"],
   ["12608", "Lalbagh SF Express", "station-sbc", "station-mas", 370, "06:20", "lalbagh return"],
@@ -164,7 +163,6 @@ const TRAIN_ROWS: TrainRow[] = [
   ["22640", "Alappuzha – Chennai SF Express", "station-allp", "station-mas", 830, "16:40", "chennai alappuzha"],
   ["12711", "Pinakini Express", "station-mas", "station-bza", 480, "15:10", "pinakini"],
   ["12712", "Pinakini Express", "station-bza", "station-mas", 490, "06:40", "pinakini return"],
-  ["12759", "Charminar Express", "station-mas", "station-hyb", 845, "18:10", "charminar duplicate guard"],
 ];
 
 function uniqueRows(rows: TrainRow[]): TrainRow[] {

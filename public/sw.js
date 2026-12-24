@@ -1,9 +1,17 @@
-const CACHE = "sunseat-shell-v4";
+const CACHE = "sunseat-shell-v5";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()),
+    caches.open(CACHE).then(async (cache) => {
+      await cache.addAll(SHELL);
+      // Precache the hashed JS/CSS the shell references, else offline = blank.
+      try {
+        const html = await (await fetch("/index.html")).text();
+        const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+        if (assets.length) await cache.addAll([...new Set(assets)]);
+      } catch { /* shell still cached */ }
+    }).then(() => self.skipWaiting()),
   );
 });
 

@@ -91,7 +91,7 @@ function adaptPlace(place: Place, mode: TravelMode): Place | null {
 }
 
 const MIN_DURATION_MIN = 15;
-const MAX_DURATION_MIN = 1800;
+const MAX_DURATION_MIN = 4320;
 const PLAYBACK_MS = 12000;
 
 function clampDuration(value: number): number {
@@ -203,10 +203,8 @@ function SunSeatApp() {
   const [seenRoute, setSeenRoute] = useState(routeKey);
   if (routeKey !== seenRoute) {
     setSeenRoute(routeKey);
-    if (!shared?.durationMin) {
-      setDurationEdited(false);
-      setDurationDraft(null);
-    }
+    setDurationEdited(false);
+    setDurationDraft(null);
   }
   const activeDuration = clampDuration(
     durationEdited || !origin || !destination ? durationMin : estimateDurationMin(distanceKm, mode),
@@ -357,9 +355,9 @@ function SunSeatApp() {
     if (!nextOrigin || !nextDest) return;
     setOrigin(nextOrigin);
     setDestination(nextDest);
-    setDurationMin(clampDuration(service.durationMin));
-    setDurationEdited(true);
-    setTime(service.departureTime);
+    // Route preset only: stored times/durations are not a live timetable,
+    // so never overwrite the user's departure time or duration with them.
+    setDurationEdited(false);
     setServiceQuery(`${service.code} · ${service.name}`);
     setServiceOpen(false);
   }
@@ -443,15 +441,17 @@ function SunSeatApp() {
 
   async function downloadCard() {
     if (!result) return;
-    const blob = await renderShareCard(result, priority);
-    downloadBlob(blob, "sunseat-window.png");
-    setShareNote(t("pngSaved"));
+    try {
+      const blob = await renderShareCard(result, priority);
+      downloadBlob(blob, "sunseat-window.png");
+      setShareNote(t("pngSaved"));
+    } catch { setShareNote(t("shareFailed")); }
   }
 
   async function copySummary() {
     if (!result) return;
-    await navigator.clipboard.writeText(summaryText(result, priority));
-    setShareNote(t("summaryCopied"));
+    try { await navigator.clipboard.writeText(summaryText(result, priority)); setShareNote(t("summaryCopied")); }
+    catch { setShareNote(t("shareFailed")); }
   }
 
   async function copyLink() {
@@ -466,8 +466,8 @@ function SunSeatApp() {
       priority,
       layoutId,
     });
-    await navigator.clipboard.writeText(url);
-    setShareNote(t("linkCopied"));
+    try { await navigator.clipboard.writeText(url); setShareNote(t("linkCopied")); }
+    catch { setShareNote(t("shareFailed")); }
   }
 
   function cycleTheme() {
@@ -592,7 +592,7 @@ function SunSeatApp() {
                       <strong>
                         {service.code} · {service.name}
                       </strong>
-                      <span>{t("typicalSchedule", { time: service.departureTime })}</span>
+                      <span>{t("typicalSchedule")}</span>
                     </button>
                   </li>
                 ))}
@@ -997,7 +997,7 @@ function SunSeatApp() {
                 time={time}
                 durationMin={activeDuration}
                 priority={priority}
-                onApplyTime={setTime}
+                onApplyTime={(nextTime, nextDate) => { setTime(nextTime); if (nextDate) setDate(nextDate); }}
               />
             )}
           </Suspense>

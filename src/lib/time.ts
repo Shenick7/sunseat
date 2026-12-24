@@ -50,6 +50,11 @@ export function zonedTimeToUtc(
   const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
   let utc = wallAsUtc - offsetMs(new Date(wallAsUtc), timeZone);
   utc = wallAsUtc - offsetMs(new Date(utc), timeZone);
+  // DST spring-forward gap: wall time does not exist. Shift forward past the
+  // gap instead of silently landing before it (zone-dependent before).
+  const check = partsInZone(new Date(utc), timeZone);
+  const checkAsUtc = Date.UTC(check.year, check.month - 1, check.day, check.hour, check.minute, 0);
+  if (checkAsUtc !== wallAsUtc) utc += Math.abs(wallAsUtc - checkAsUtc) || 3600000;
   return new Date(utc);
 }
 
@@ -78,6 +83,14 @@ export function formatDateLabel(date: Date, timeZone: string): string {
 export function isoDateInZone(date: Date, timeZone: string): string {
   const parts = partsInZone(date, timeZone);
   return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
+export function isRealIsoDate(iso: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === mo - 1 && probe.getUTCDate() === d;
 }
 
 export function parseIsoDate(iso: string): { year: number; month: number; day: number } {
