@@ -39,23 +39,84 @@ let db: TrainDb | null = null;
 let loading: Promise<TrainDb> | null = null;
 let stationByCode = new Map<string, TrainDb["stations"][number]>();
 let stationByName = new Map<string, TrainDb["stations"][number] | null>();
+let stationByNormName = new Map<string, TrainDb["stations"][number] | null>();
+
+/**
+ * Stations the source datasets lack coordinates for (newer terminals).
+ * Coordinates checked 25 Dec 2026 against Wikipedia/Mapcarta (OSM):
+ * SMVB 12.99962,77.64107 · NHLN 27.13086,93.70971 · GODA 24.82972,87.19316.
+ */
+const EXTRA_STATIONS: TrainDb["stations"] = [
+  ["SMVB", "Sir M. Visvesvaraya Terminal Bengaluru", 12.99962, 77.64107, "Karnataka"],
+  ["NHLN", "Naharlagun", 27.13086, 93.70971, "Arunachal Pradesh"],
+  ["GODA", "Godda", 24.82972, 87.19316, "Jharkhand"],
+];
+
+/** Timetable name variants that are the same station under another name. */
+const NAME_ALIASES: Record<string, string> = {
+  "vasco de gama": "VSG",
+  narsapur: "NS",
+  kolhapur: "KOP",
+  "chhatrapati shahu maharaj": "KOP",
+  bengaluru: "SBC",
+  "lucknow lucknow": "LJN",
+  "virngana laxmibai jhansi": "VGLJ",
+  "yog nagri rishikesh": "RKSH",
+  "yog nagari rishikesh": "RKSH",
+  paradeep: "PRDP",
+  porbander: "PBR",
+  nautanua: "NTV",
+  "nscb itwari": "ITR",
+  "chitrakoot dham karvi": "CKTD",
+  smvt: "SMVB",
+};
+
+const NAME_STOPWORDS = new Set([
+  "jn", "junction", "terminal", "terminus", "term", "t", "city", "central",
+  "cantt", "cantonment", "shri", "sree", "sri", "station", "stn", "flag",
+  "capital", "dr",
+]);
+
+export function normalizeStationName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\(.*?\)/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .split(/\s+/)
+    .filter((word) => word && !NAME_STOPWORDS.has(word))
+    .join(" ");
+}
 
 function indexStations(stations: TrainDb["stations"]): void {
-  stationByCode = new Map(stations.map((s) => [s[0], s]));
+  const all = [...stations, ...EXTRA_STATIONS.filter((s) => !stations.some((x) => x[0] === s[0]))];
+  stationByCode = new Map(all.map((s) => [s[0], s]));
   stationByName = new Map();
-  for (const station of stations) {
-    const key = station[1].trim().toLowerCase();
-    const existing = stationByName.get(key);
+  stationByNormName = new Map();
+  const addKey = (
+    map: Map<string, TrainDb["stations"][number] | null>,
+    key: string,
+    station: TrainDb["stations"][number],
+  ) => {
+    if (!key) return;
+    const existing = map.get(key);
     if (existing === undefined) {
-      stationByName.set(key, station);
+      map.set(key, station);
     } else if (existing !== null) {
       // Duplicate names are usable only when they are the same place
       // (e.g. Dadar DR/DDR); otherwise a wrong coordinate is worse than none.
-      const samePlace = Math.abs(existing[2] - station[2]) < 0.02 && Math.abs(existing[3] - station[3]) < 0.02;
-      if (!samePlace) stationByName.set(key, null);
+      const samePlace = Math.abs(existing[2] - station[2]) < 0.05 && Math.abs(existing[3] - station[3]) < 0.05;
+      if (!samePlace) map.set(key, null);
     }
+  };
+  for (const station of all) {
+    addKey(stationByName, station[1].trim().toLowerCase(), station);
+    const norm = normalizeStationName(station[1]);
+    addKey(stationByNormName, norm, station);
+    addKey(stationByNormName, norm.replace(/ /g, ""), station);
   }
-  for (const [key, value] of stationByName) if (!value) stationByName.delete(key);
+  for (const map of [stationByName, stationByNormName]) {
+    for (const [key, value] of map) if (!value) map.delete(key);
+  }
 }
 
 export function trainDbLoaded(): boolean {
@@ -104,9 +165,15 @@ export function knownTrainCount(): number {
 }
 
 export function stationPlace(code: string | null, fallbackName: string): Place | null {
+  const norm = normalizeStationName(fallbackName);
+  const aliasCode = NAME_ALIASES[norm] ?? NAME_ALIASES[norm.replace(/ bengaluru$/, "")];
   const station =
     (code ? stationByCode.get(code) : undefined) ??
-    stationByName.get(fallbackName.trim().toLowerCase()) ?? undefined;
+    stationByCode.get(fallbackName.trim().toUpperCase()) ??
+    stationByName.get(fallbackName.trim().toLowerCase()) ??
+    (aliasCode ? stationByCode.get(aliasCode) : undefined) ??
+    stationByNormName.get(norm) ??
+    stationByNormName.get(norm.replace(/ /g, "")) ?? undefined;
   if (!station) return null;
   const [stationCode, name, lat, lon, state] = station;
   return {
@@ -127,6 +194,13 @@ export function stationPlace(code: string | null, fallbackName: string): Place |
   };
 }
 
+/** Resolve a saved/shared `station-<code>` place id (needs the DB loaded). */
+export function stationPlaceById(id: string): Place | null {
+  const match = /^station-([a-z0-9]+)$/i.exec(id.trim());
+  if (!match) return null;
+  return stationPlace(match[1].toUpperCase(), match[1].toUpperCase());
+}
+
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export function daysLabel(train: TrainRecord): string | null {
@@ -139,6 +213,13 @@ export function daysLabel(train: TrainRecord): string | null {
 export function runsOn(train: TrainRecord, isoDate: string): boolean | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
   if (!match) return null;
+  const probe = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  if (
+    probe.getUTCFullYear() !== +match[1] ||
+    probe.getUTCMonth() !== +match[2] - 1 ||
+    probe.getUTCDate() !== +match[3]
+  )
+    return null;
   if (train.valid) {
     const md = `${match[2]}-${match[3]}`;
     const { from, to } = train.valid;
@@ -179,8 +260,10 @@ export function searchTrains(query: string, limit = 8): TrainRecord[] {
 
 export function isUnknownTrainNumber(query: string, mode: TravelMode): boolean {
   const q = query.trim();
-  if (mode !== "train" || !db || !/^\d{4,5}$/.test(q)) return false;
-  return !db.trains.some((train) => train.n === q.padStart(5, "0") || train.n === q);
+  if (mode !== "train" || !db || !/^\d{5}$/.test(q)) return false;
+  // Only a complete 5-digit number with no match is "unknown"; a 4-digit
+  // prefix with listed hits must not claim the train is missing.
+  return !db.trains.some((train) => train.n === q || train.n.startsWith(`${q}-`));
 }
 
 export interface TrainStop {

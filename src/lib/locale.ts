@@ -12,14 +12,18 @@ export function isLocale(value: string | null): value is Locale {
 }
 
 export function readLocale(): Locale {
-  if (typeof localStorage === "undefined") return "en";
-  const raw = localStorage.getItem(LOCALE_KEY);
-  return isLocale(raw) ? raw : "en";
+  try {
+    const raw = localStorage.getItem(LOCALE_KEY);
+    return isLocale(raw) ? raw : "en";
+  } catch {
+    return "en";
+  }
 }
 
 export function writeLocale(locale: Locale) {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(LOCALE_KEY, locale);
+  try {
+    localStorage.setItem(LOCALE_KEY, locale);
+  } catch { /* storage unavailable */ }
 }
 
 export function applyLocale(locale: Locale) {

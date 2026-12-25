@@ -30,16 +30,34 @@ def mins(t):
     h, m = t.split(":"); return int(h) * 60 + int(m)
 
 def duration(stops):
-    dep, arr = stops[0][3], stops[-1][2]
-    dd, ad = stops[0][4], stops[-1][4]
-    if dep is None or arr is None: return None
-    if dd is not None and ad is not None:
-        d = (ad - dd) * 1440 + mins(arr) - mins(dep)
-        return d if 0 < d <= 4320 else None
-    # Day unknown: only trust a same/next-day reading.
-    d = mins(arr) - mins(dep)
-    if d <= 0: d += 1440
-    return d if d <= 1440 else None
+    # Walk every stop clock, rolling past midnight when time goes backwards
+    # (explicit day numbers win). The old first/last-only reading understated
+    # 75 multi-day TAG trains by 1-2 whole days when day numbers were absent.
+    absolute = []
+    prev = None
+    for s in stops:
+        clock = mins(s[3] or s[2])
+        if clock is None:
+            absolute.append(None); continue
+        if s[4] is not None and s[4] >= 1:
+            value = (s[4] - 1) * 1440 + clock
+            if prev is not None and value < prev and prev - value > 720:
+                value += 1440
+        elif prev is None:
+            value = clock
+        else:
+            value = (prev // 1440) * 1440 + clock
+            if value < prev: value += 1440
+        absolute.append(value); prev = value
+    timed = [a for a in absolute if a is not None]
+    if len(timed) < 2: return None
+    # Arrival clock of the last stop, stepped back from its departure clock.
+    end = timed[-1]
+    arr, dep = mins(stops[-1][2]), mins(stops[-1][3])
+    if arr is not None and dep is not None:
+        end -= (dep - arr) % 1440
+    d = end - timed[0]
+    return d if 0 < d <= 4320 else None
 
 def norm(name):
     return re.sub(r"[^a-z0-9]", "", (name or "").lower().replace("junction", "jn").replace("terminus", "t"))

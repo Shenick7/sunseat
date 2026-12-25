@@ -223,6 +223,10 @@ function samplePath(path: SampledPath, durationMin: number, samples: JourneySamp
 export function scenicOpportunities(result: JourneyResult): ScenicOpportunity[] {
   const features = featuresForRoute(result.origin.corridorKey, result.destination.corridorKey, result.mode);
   const daylightSamples = result.samples.filter((sample) => sample.elevation >= CIVIL_TWILIGHT_ELEVATION);
+  // No daylight/twilight at all: no scenic views to recommend. (Previously
+  // samplePath regenerated the full night path and recommended views at
+  // midnight.)
+  if (daylightSamples.length === 0) return [];
   const pathSamples = samplePath(result.path, result.durationMin, daylightSamples);
   const opportunities: ScenicOpportunity[] = [];
 

@@ -190,7 +190,9 @@ function placeLabel(
   if (origin && haversineKm({ lat, lon }, origin) < 28) return origin.city;
   if (destination && haversineKm({ lat, lon }, destination) < 28) return destination.city;
   const near = nearestPlace(lat, lon);
-  if (!near) return fallback;
+  // Far from every known place (e.g. mid-sea): say so instead of naming
+  // the origin city hundreds of km away.
+  if (!near) return fraction <= 0.04 || fraction >= 0.96 ? fallback : "En route";
   return near.city;
 }
 
