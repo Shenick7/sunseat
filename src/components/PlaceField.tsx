@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useI18n } from "../i18n/I18nContext";
 import { searchPlaces } from "../lib/places";
+import { loadTrainDb, trainDbLoaded, trainStationPlaces } from "../lib/trains";
 import type { Place, TravelMode } from "../lib/types";
 
 interface PlaceFieldProps {
@@ -11,6 +13,7 @@ interface PlaceFieldProps {
 }
 
 export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceFieldProps) {
+  const { t } = useI18n();
   const id = useId();
   const [query, setQuery] = useState(value?.label ?? "");
   const [seenLabel, setSeenLabel] = useState(value?.label ?? "");
@@ -18,7 +21,9 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef(value);
-  const results = searchPlaces(query, mode, 7);
+  const [trainDbReady, setTrainDbReady] = useState(trainDbLoaded());
+  const extra = mode === "train" && (trainDbReady || trainDbLoaded()) ? trainStationPlaces() : [];
+  const results = searchPlaces(query, mode, 7, extra);
   const valueLabel = value?.label ?? "";
 
   if (valueLabel !== seenLabel) {
@@ -60,7 +65,12 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
         aria-activedescendant={
           open && results[active] ? `${id}-option-${results[active].id}` : undefined
         }
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          setOpen(true);
+          if (mode === "train" && !trainDbLoaded()) {
+            void loadTrainDb().then(() => setTrainDbReady(true)).catch(() => undefined);
+          }
+        }}
         onBlur={() => {
           window.setTimeout(() => {
             setOpen(false);
@@ -88,10 +98,15 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
           }
         }}
       />
+      {open && query.trim() && results.length === 0 && (
+        <p className="hint place-miss" role="status">
+          {t("placeNoMatch", { query: query.trim() })}
+        </p>
+      )}
       {open && query.trim() && results.length > 0 && (
         <ul className="suggest" role="listbox" id={`${id}-list`} aria-label={label}>
           {results.map((place, index) => (
-            <li key={place.id}>
+            <li key={place.id} role="option" aria-selected={index === active}>
               <button
                 type="button"
                 id={`${id}-option-${place.id}`}

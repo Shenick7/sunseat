@@ -41,6 +41,9 @@ export const en = {
   trainRouteLoading: "Loading route stops…",
   trainEndpointNoCoords: "One end station has no coordinates in the database, so shade is calculated between the nearest stops that do — change Boarding/Alighting below if needed.",
   trainSearchAria: "Train search suggestions",
+  trainNoMatch: "No trains match “{query}”. Try a 5-digit number, a shorter name, or pick stations below.",
+  trainApplyFailed: "{name} is in the database, but its origin or destination could not be placed on the map. Choose From and To yourself.",
+  placeNoMatch: "No places match “{query}”. Try a city, station code, or a shorter spelling.",
   from: "From",
   to: "To",
   placePlaceholder: "City, station, airport, or code",
@@ -206,7 +209,7 @@ export const en = {
   cabinFront: "Front",
   cabinMiddle: "Middle",
   cabinRear: "Rear",
-  preferredSide: "Preferred side: {side}. Family planner highlights up to {count} adjacent seat{plural}.",
+  preferredSide: "Preferred side: {side}. Family planner highlights up to {count} adjacent {seats}.",
   eitherWindow: "either window",
   recommendedWindow: "Recommended window",
   familyBlock: "Family block",
@@ -286,6 +289,8 @@ export const en = {
   installHint: "Install SunSeat for offline solar calculations.",
   sideBoth: "either window, depending on the curve",
   minutes: "{n} min",
+  seatSingular: "seat",
+  seatPlural: "seats",
 } as const;
 
 export type MessageKey = keyof typeof en;

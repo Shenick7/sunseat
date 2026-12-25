@@ -1,4 +1,4 @@
-const CACHE = "sunseat-shell-v7";
+const CACHE = "sunseat-shell-v8";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
 
 self.addEventListener("install", (event) => {
@@ -40,35 +40,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Train data: network-first so timetable updates are never stale,
-  // cache only as the offline fallback.
-  if (url.pathname.startsWith("/data/")) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            void caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match(request)),
-    );
-    return;
-  }
-
+  // Network-first so a new deploy or timetable update is never stuck
+  // behind a stale cache. Cache is only the offline fallback.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetched = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            void caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || fetched;
-    }),
+    fetch(request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          void caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request)),
   );
 });

@@ -1,4 +1,5 @@
-import { getPlace } from "./places";
+import { getPlace, searchPlaces } from "./places";
+import { compactSearch, fuzzyClose, normalizeSearch, searchTokens, tokensAllPresent } from "./searchText";
 import type { Place, TravelMode } from "./types";
 
 /**
@@ -41,6 +42,7 @@ let loading: Promise<TrainDb> | null = null;
 let stationByCode = new Map<string, TrainDb["stations"][number]>();
 let stationByName = new Map<string, TrainDb["stations"][number] | null>();
 let stationByNormName = new Map<string, TrainDb["stations"][number] | null>();
+let cachedStationPlaces: Place[] = [];
 
 /**
  * Stations the source datasets lack coordinates for (newer terminals).
@@ -118,6 +120,7 @@ function indexStations(stations: TrainDb["stations"]): void {
   for (const map of [stationByName, stationByNormName]) {
     for (const [key, value] of map) if (!value) map.delete(key);
   }
+  cachedStationPlaces = all.map((station) => stationPlace(station[0], station[1])!);
 }
 
 export function trainDbLoaded(): boolean {
@@ -206,6 +209,28 @@ export function stationPlaceById(id: string): Place | null {
   return stationPlace(match[1].toUpperCase(), match[1].toUpperCase());
 }
 
+export function trainStationPlaces(): Place[] {
+  return cachedStationPlaces;
+}
+
+/** Resolve a timetable endpoint even when the code is missing or the name is a code. */
+export function resolveTrainEndpoint(code: string | null, name: string): Place | null {
+  const direct = stationPlace(code, name);
+  if (direct) return direct;
+  if (code) {
+    const bundled = getPlace(`station-${code.toLowerCase()}`);
+    if (bundled) return bundled;
+  }
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  return searchPlaces(trimmed, "train", 1)[0] ?? null;
+}
+
+/** Bundled place, or a train-database station restored from a share/recent id. */
+export function resolvePlace(id: string): Place | undefined {
+  return getPlace(id) ?? stationPlaceById(id) ?? undefined;
+}
+
 const GENERIC_TRAIN_WORDS = new Set(["express", "exp", "special", "spl", "mail", "passenger", "superfast", "sf", "fast"]);
 
 /**
@@ -257,23 +282,32 @@ export function runsOn(train: TrainRecord, isoDate: string): boolean | null {
 
 export function searchTrains(query: string, limit = 8): TrainRecord[] {
   if (!db) return [];
-  const q = query.trim().toLowerCase();
+  const q = normalizeSearch(query);
   if (!q) return [];
+  const compactQ = compactSearch(query);
+  const tokens = searchTokens(query);
   const scored: { train: TrainRecord; score: number }[] = [];
   for (const train of db.trains) {
-    const name = train.name.toLowerCase();
+    const name = normalizeSearch(train.name);
+    const compactName = compactSearch(train.name);
+    const fromName = normalizeSearch(train.from[1]);
+    const toName = normalizeSearch(train.to[1]);
+    const haystack = `${train.n} ${name} ${fromName} ${toName} ${train.from[0] ?? ""} ${train.to[0] ?? ""}`;
     let score = 0;
     if (train.n === q || train.n.replace(/^0+/, "") === q.replace(/^0+/, "")) score = 100;
     else if (train.n.startsWith(q)) score = 90;
-    else if (name.startsWith(q)) score = 80;
-    else if (name.includes(q)) score = 70;
+    else if (name.startsWith(q) || compactName.startsWith(compactQ)) score = 80;
+    else if (name.includes(q) || (compactQ.length >= 4 && compactName.includes(compactQ))) score = 70;
+    else if (tokensAllPresent(haystack, query)) score = 66;
     else if (
-      train.from[1].toLowerCase().includes(q) ||
-      train.to[1].toLowerCase().includes(q) ||
+      fromName.includes(q) ||
+      toName.includes(q) ||
       train.from[0]?.toLowerCase() === q ||
       train.to[0]?.toLowerCase() === q
     )
       score = 50;
+    else if (tokens.length === 1 && (fuzzyClose(compactQ, compactName) || name.split(" ").some((part) => fuzzyClose(compactQ, compactSearch(part)))))
+      score = 44;
     if (score > 0) scored.push({ train, score: score + (train.src === 0 ? 2 : 0) });
   }
   return scored

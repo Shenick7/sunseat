@@ -31,6 +31,8 @@ import {
   knownTrainCount,
   loadTrainDb,
   loadTrainRoute,
+  resolvePlace,
+  resolveTrainEndpoint,
   runsOn,
   searchTrains,
   stationPlace,
@@ -145,15 +147,15 @@ export default function App() {
 function SunSeatApp() {
   const { t, locale, setLocale } = useI18n();
   const shared = restoredTrip();
-  const initialOrigin = (shared?.originId && getPlace(shared.originId)) || getPlace("station-mas")!;
-  const initialDest = (shared?.destId && getPlace(shared.destId)) || getPlace("station-sbc")!;
+  const initialOrigin = shared?.originId ? (resolvePlace(shared.originId) ?? null) : getPlace("station-mas")!;
+  const initialDest = shared?.destId ? (resolvePlace(shared.destId) ?? null) : getPlace("station-sbc")!;
   const initialMode = shared?.mode ?? "train";
-  const initialSchedule = sensibleDeparture(initialOrigin.tz);
-  const initialDistance = routeDistanceKm(initialOrigin, initialDest, initialMode);
+  const initialSchedule = sensibleDeparture(initialOrigin?.tz ?? "Asia/Kolkata");
+  const initialDistance = initialOrigin && initialDest ? routeDistanceKm(initialOrigin, initialDest, initialMode) : 0;
 
   const [mode, setMode] = useState<TravelMode>(initialMode);
   const [origin, setOrigin] = useState<Place | null>(initialOrigin);
-  const [destination, setDestination] = useState<Place | null>(shared?.destId ? initialDest : getPlace("station-sbc")!);
+  const [destination, setDestination] = useState<Place | null>(initialDest);
   const [date, setDate] = useState(shared?.date ?? initialSchedule.date);
   const [time, setTime] = useState(shared?.time ?? initialSchedule.time);
   const [durationMin, setDurationMin] = useState(shared?.durationMin ?? estimateDurationMin(initialDistance, initialMode));
@@ -171,6 +173,8 @@ function SunSeatApp() {
   const [shareNote, setShareNote] = useState("");
   const [tab, setTab] = useState<ResultTab>("verdict");
   const [serviceQuery, setServiceQuery] = useState("");
+  const [trainApplyError, setTrainApplyError] = useState("");
+  const pendingShare = useRef(shared);
   const [trainDbReady, setTrainDbReady] = useState(trainDbLoaded());
   const [trainDbFailed, setTrainDbFailed] = useState(false);
   // The train DB is ~1.9 MB raw; load it only when the user reaches for
@@ -296,7 +300,7 @@ function SunSeatApp() {
 
   const shareWriteArmed = useRef(false);
   useEffect(() => {
-    if (!result) return;
+    if (!result || pendingShare.current) return;
     // Don't overwrite a shared station-route URL (or pollute Recent) with
     // the default route before the train DB resolves the shared ids, and
     // don't record the untouched default route on first load.
@@ -431,6 +435,26 @@ function SunSeatApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trainDbReady]);
 
+  useEffect(() => {
+    const pending = pendingShare.current;
+    if (!pending) return;
+    const originMissing = Boolean(pending.originId && !resolvePlace(pending.originId));
+    const destMissing = Boolean(pending.destId && !resolvePlace(pending.destId));
+    if ((originMissing || destMissing) && !trainDbReady && !trainDbFailed) return;
+    const nextOrigin = pending.originId ? resolvePlace(pending.originId) : null;
+    const nextDest = pending.destId ? resolvePlace(pending.destId) : null;
+    pendingShare.current = null;
+    if (nextOrigin) setOrigin(nextOrigin);
+    if (nextDest) setDestination(nextDest);
+    if (pending.durationMin && (nextOrigin || origin) && (nextDest || destination)) {
+      const from = nextOrigin ?? origin;
+      const to = nextDest ?? destination;
+      if (from && to) setKeepDurationForRoute(`${from.id}|${to.id}|${pending.mode ?? mode}`);
+      setDurationMin(pending.durationMin);
+      setDurationEdited(true);
+    }
+  }, [trainDbReady, trainDbFailed, origin, destination, mode]);
+
   const serviceHits = mode === "train" && trainDbReady ? searchTrains(serviceQuery) : [];
   const unknownTrain = isUnknownTrainNumber(serviceQuery, mode);
   const localized = result ? localizedVerdict(result, priority, t) : null;
@@ -444,12 +468,15 @@ function SunSeatApp() {
       : null;
 
   function applyTrain(train: TrainRecord) {
-    const nextOrigin = stationPlace(train.from[0], train.from[1]) ?? getPlace(`station-${(train.from[0] ?? "").toLowerCase()}`);
-    const nextDest = stationPlace(train.to[0], train.to[1]) ?? getPlace(`station-${(train.to[0] ?? "").toLowerCase()}`);
+    const nextOrigin = resolveTrainEndpoint(train.from[0], train.from[1]);
+    const nextDest = resolveTrainEndpoint(train.to[0], train.to[1]);
     // Even when an endpoint has no coordinates in the database, select the
     // train and open its route: the boarding/alighting picker can still
     // calculate shade for the stops that do have coordinates. Never a
     // silent no-op.
+    setTrainApplyError(
+      nextOrigin && nextDest ? "" : t("trainApplyFailed", { name: `${train.n} ${train.name}` }),
+    );
     setSelectedTrain(train);
     setTrainRoute(null);
     setBoardingIndex(0);
@@ -556,7 +583,7 @@ function SunSeatApp() {
   }
 
   function applySaved(route: SavedRoute) {
-    const finish = (nextOrigin: Place | null, nextDest: Place | null) => {
+    const finish = (nextOrigin: Place | null | undefined, nextDest: Place | null | undefined) => {
       if (!nextOrigin || !nextDest) return;
       clearSelectedTrain();
       setMode(route.mode);
@@ -564,8 +591,8 @@ function SunSeatApp() {
       setDestination(nextDest);
       setDurationEdited(false);
     };
-    const nextOrigin = getPlace(route.originId) ?? stationPlaceById(route.originId);
-    const nextDest = getPlace(route.destId) ?? stationPlaceById(route.destId);
+    const nextOrigin = resolvePlace(route.originId);
+    const nextDest = resolvePlace(route.destId);
     if (nextOrigin && nextDest) {
       finish(nextOrigin, nextDest);
       return;
@@ -575,10 +602,7 @@ function SunSeatApp() {
     loadTrainDb()
       .then(() => {
         setTrainDbReady(true);
-        finish(
-          getPlace(route.originId) ?? stationPlaceById(route.originId),
-          getPlace(route.destId) ?? stationPlaceById(route.destId),
-        );
+        finish(resolvePlace(route.originId), resolvePlace(route.destId));
       })
       .catch(() => setTrainDbFailed(true));
   }
@@ -819,6 +843,16 @@ function SunSeatApp() {
             {unknownTrain && (
               <p className="hint train-miss" role="status">
                 {t("unknownTrain", { code: serviceQuery.trim() })}
+              </p>
+            )}
+            {trainDbReady && serviceQuery.trim() && serviceHits.length === 0 && !unknownTrain && (
+              <p className="hint train-miss" role="status">
+                {t("trainNoMatch", { query: serviceQuery.trim() })}
+              </p>
+            )}
+            {trainApplyError && (
+              <p className="hint train-miss" role="status">
+                {trainApplyError}
               </p>
             )}
             {trainDbWanted && !trainDbReady && !trainDbFailed && <p className="hint" role="status">{t("trainDbLoading")}</p>}

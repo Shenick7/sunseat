@@ -110,7 +110,7 @@ export function SeatMap({ mode, preferredSide, layoutId: layoutIdProp, onLayoutC
         {t("preferredSide", {
           side: preferredSide === "either" ? t("eitherWindow") : t("windowSide", { side: preferredSide === "left" ? t("left") : t("right") }),
           count: travellers,
-          plural: travellers === 1 ? "" : "s",
+          seats: travellers === 1 ? t("seatSingular") : t("seatPlural"),
         })}
       </p>
       <SeatCanvas
