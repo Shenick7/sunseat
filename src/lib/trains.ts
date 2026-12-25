@@ -1,3 +1,5 @@
+import { getPlace, searchPlaces } from "./places";
+import { compactSearch, fuzzyClose, normalizeSearch, searchTokens, tokensAllPresent } from "./searchText";
 import type { Place, TravelMode } from "./types";
 
 /**
@@ -39,23 +41,55 @@ let db: TrainDb | null = null;
 let loading: Promise<TrainDb> | null = null;
 let stationByCode = new Map<string, TrainDb["stations"][number]>();
 let stationByName = new Map<string, TrainDb["stations"][number] | null>();
+let stationByCompactName = new Map<string, TrainDb["stations"][number] | null>();
+let cachedStationPlaces: Place[] = [];
+
+function compactStationName(name: string): string {
+  return compactSearch(name.replace(/\(.*?\)/g, " ").replace(/\b(jn|jnc|junction|terminus)\b/gi, " "));
+}
+
+const ENDPOINT_ALIASES: Record<string, string> = {
+  ynrk: "RKSH",
+  dadn: "DADN",
+  porbander: "PBR",
+  "yog nagri rishikesh": "RKSH",
+  "yog nagari rishikesh": "RKSH",
+  "virngana laxmi bai jhansi": "VGLJ",
+  "virngana laxmbai jhansi": "VGLJ",
+  "nscb itwari": "ITR",
+  pataliputra: "PPTA",
+  "bhadrachallam road": "BDCR",
+  "shri chhatrapati shahu maharaj t": "KOP",
+  "chattrpati shahu maharaj t": "KOP",
+  "lucknow jn ner": "LJN",
+};
+
+function rememberStationName(
+  map: Map<string, TrainDb["stations"][number] | null>,
+  key: string,
+  station: TrainDb["stations"][number],
+): void {
+  if (!key) return;
+  const existing = map.get(key);
+  if (existing === undefined) {
+    map.set(key, station);
+  } else if (existing !== null) {
+    const samePlace = Math.abs(existing[2] - station[2]) < 0.02 && Math.abs(existing[3] - station[3]) < 0.02;
+    if (!samePlace) map.set(key, null);
+  }
+}
 
 function indexStations(stations: TrainDb["stations"]): void {
   stationByCode = new Map(stations.map((s) => [s[0], s]));
   stationByName = new Map();
+  stationByCompactName = new Map();
   for (const station of stations) {
-    const key = station[1].trim().toLowerCase();
-    const existing = stationByName.get(key);
-    if (existing === undefined) {
-      stationByName.set(key, station);
-    } else if (existing !== null) {
-      // Duplicate names are usable only when they are the same place
-      // (e.g. Dadar DR/DDR); otherwise a wrong coordinate is worse than none.
-      const samePlace = Math.abs(existing[2] - station[2]) < 0.02 && Math.abs(existing[3] - station[3]) < 0.02;
-      if (!samePlace) stationByName.set(key, null);
-    }
+    rememberStationName(stationByName, station[1].trim().toLowerCase(), station);
+    rememberStationName(stationByCompactName, compactStationName(station[1]), station);
   }
   for (const [key, value] of stationByName) if (!value) stationByName.delete(key);
+  for (const [key, value] of stationByCompactName) if (!value) stationByCompactName.delete(key);
+  cachedStationPlaces = stations.map((station) => placeFromStation(station, station[1]));
 }
 
 export function trainDbLoaded(): boolean {
@@ -103,11 +137,7 @@ export function knownTrainCount(): number {
   return db?.meta.uniqueNumbers ?? 0;
 }
 
-export function stationPlace(code: string | null, fallbackName: string): Place | null {
-  const station =
-    (code ? stationByCode.get(code) : undefined) ??
-    stationByName.get(fallbackName.trim().toLowerCase()) ?? undefined;
-  if (!station) return null;
+function placeFromStation(station: TrainDb["stations"][number], fallbackName: string): Place {
   const [stationCode, name, lat, lon, state] = station;
   return {
     id: `station-${stationCode.toLowerCase()}`,
@@ -125,6 +155,63 @@ export function stationPlace(code: string | null, fallbackName: string): Place |
     aliases: [stationCode],
     modes: ["train", "bus"],
   };
+}
+
+export function stationPlace(code: string | null, fallbackName: string): Place | null {
+  const station =
+    (code ? stationByCode.get(code) : undefined) ??
+    stationByName.get(fallbackName.trim().toLowerCase()) ?? undefined;
+  if (!station) return null;
+  return placeFromStation(station, fallbackName);
+}
+
+export function trainStationPlaces(): Place[] {
+  return cachedStationPlaces;
+}
+
+function looksLikeStationCode(value: string): boolean {
+  return /^[A-Z0-9]{1,5}$/.test(value.trim());
+}
+
+/** Resolve a timetable endpoint even when the code is missing or the name is a code. */
+export function resolveTrainEndpoint(code: string | null, name: string): Place | null {
+  const trimmed = name.trim();
+  const direct = stationPlace(code, trimmed);
+  if (direct) return direct;
+  if (!code && looksLikeStationCode(trimmed)) {
+    const byCode = stationPlace(trimmed.toUpperCase(), trimmed);
+    if (byCode) return byCode;
+  }
+  if (code) {
+    const bundled = getPlace(`station-${code.toLowerCase()}`);
+    if (bundled) return bundled;
+  }
+  const compact = compactStationName(trimmed);
+  const aliasCode = ENDPOINT_ALIASES[normalizeSearch(trimmed)] ?? ENDPOINT_ALIASES[compact];
+  if (aliasCode) {
+    const aliased = stationPlace(aliasCode, trimmed) ?? getPlace(`station-${aliasCode.toLowerCase()}`);
+    if (aliased) return aliased;
+  }
+  const byCompact = compact ? stationByCompactName.get(compact) : undefined;
+  if (byCompact) return placeFromStation(byCompact, trimmed);
+  if (trimmed) {
+    const hit = searchPlaces(trimmed, "train", 1)[0];
+    if (hit) return hit;
+    const tokens = trimmed.split(/[^A-Za-z0-9]+/).filter((token) => token.length >= 5);
+    for (const token of tokens) {
+      const tokenHit = searchPlaces(token, "train", 1)[0];
+      if (tokenHit) return tokenHit;
+    }
+  }
+  return null;
+}
+
+/** Bundled place, or a train-database station restored from a share/recent id. */
+export function resolvePlace(id: string): Place | undefined {
+  const bundled = getPlace(id);
+  if (bundled) return bundled;
+  if (!id.startsWith("station-")) return undefined;
+  return stationPlace(id.slice("station-".length).toUpperCase(), "") ?? undefined;
 }
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -152,23 +239,32 @@ export function runsOn(train: TrainRecord, isoDate: string): boolean | null {
 
 export function searchTrains(query: string, limit = 8): TrainRecord[] {
   if (!db) return [];
-  const q = query.trim().toLowerCase();
+  const q = normalizeSearch(query);
   if (!q) return [];
+  const compactQ = compactSearch(query);
+  const tokens = searchTokens(query);
   const scored: { train: TrainRecord; score: number }[] = [];
   for (const train of db.trains) {
-    const name = train.name.toLowerCase();
+    const name = normalizeSearch(train.name);
+    const compactName = compactSearch(train.name);
+    const fromName = normalizeSearch(train.from[1]);
+    const toName = normalizeSearch(train.to[1]);
+    const haystack = `${train.n} ${name} ${fromName} ${toName} ${train.from[0] ?? ""} ${train.to[0] ?? ""}`;
     let score = 0;
     if (train.n === q || train.n.replace(/^0+/, "") === q.replace(/^0+/, "")) score = 100;
     else if (train.n.startsWith(q)) score = 90;
-    else if (name.startsWith(q)) score = 80;
-    else if (name.includes(q)) score = 70;
+    else if (name.startsWith(q) || compactName.startsWith(compactQ)) score = 80;
+    else if (name.includes(q) || (compactQ.length >= 4 && compactName.includes(compactQ))) score = 70;
+    else if (tokensAllPresent(haystack, query)) score = 66;
     else if (
-      train.from[1].toLowerCase().includes(q) ||
-      train.to[1].toLowerCase().includes(q) ||
+      fromName.includes(q) ||
+      toName.includes(q) ||
       train.from[0]?.toLowerCase() === q ||
       train.to[0]?.toLowerCase() === q
     )
       score = 50;
+    else if (tokens.length === 1 && (fuzzyClose(compactQ, compactName) || name.split(" ").some((part) => fuzzyClose(compactQ, compactSearch(part)))))
+      score = 44;
     if (score > 0) scored.push({ train, score: score + (train.src === 0 ? 2 : 0) });
   }
   return scored

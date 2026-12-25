@@ -45,8 +45,8 @@ describe("authentic Indian Railways layouts", () => {
     expect(TRAIN_LAYOUTS.find((item) => item.id === "vb-ec")?.aisleAfter).toEqual([1]);
   });
 
-  it("uses 8-berth bays for SL, 3A, and 3E", () => {
-    for (const id of ["sl", "3a", "3e"]) {
+  it("uses 8-berth bays for SL and 3A", () => {
+    for (const id of ["sl", "3a"]) {
       const layout = TRAIN_LAYOUTS.find((item) => item.id === id)!;
       expect(layout.render).toBe("sleeper-bay");
       expect(layout.rows).toBe(9);
@@ -55,6 +55,16 @@ describe("authentic Indian Railways layouts", () => {
       expect(bay1.map((seat) => seat.label)).toEqual(["1 LB", "2 MB", "3 UB", "4 LB", "5 MB", "6 UB", "7 SL", "8 SU"]);
       expect(bay1.some((seat) => seat.tag === "MB")).toBe(true);
     }
+  });
+
+  it("uses 9-berth bays with side-middle for 3E", () => {
+    const layout = TRAIN_LAYOUTS.find((item) => item.id === "3e")!;
+    expect(layout.render).toBe("sleeper-bay");
+    expect(layout.rows).toBe(9);
+    expect(layout.seats).toHaveLength(81);
+    const bay1 = layout.seats.filter((seat) => seat.bay === 1);
+    expect(bay1.map((seat) => seat.label)).toEqual(["1 LB", "2 MB", "3 UB", "4 LB", "5 MB", "6 UB", "7 SL", "8 SM", "9 SU"]);
+    expect(bay1.find((seat) => seat.tag === "SM")?.window).toBe(false);
   });
 
   it("uses 6-berth bays for 2A with no middle berth", () => {

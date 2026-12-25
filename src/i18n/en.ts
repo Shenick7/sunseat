@@ -40,6 +40,9 @@ export const en = {
   trainStopNoCoords: "coordinates not in database",
   trainRouteLoading: "Loading route stops…",
   trainSearchAria: "Train search suggestions",
+  trainNoMatch: "No trains match “{query}”. Try a 5-digit number, a shorter name, or pick stations below.",
+  trainApplyFailed: "{name} is in the database, but its origin or destination could not be placed on the map. Choose From and To yourself.",
+  placeNoMatch: "No places match “{query}”. Try a city, station code, or a shorter spelling.",
   from: "From",
   to: "To",
   placePlaceholder: "City, station, airport, or code",
@@ -52,6 +55,7 @@ export const en = {
   chooseRoute: "Choose a route.",
   aboutDistance: "About {km} km · {duration}.",
   durationEdited: "Duration edited.",
+  durationTimetable: "Duration from the official timetable.",
   durationEstimated: "Duration estimated from distance.",
   reverseJourney: "Reverse journey",
   favouriteRoute: "Favourite route",
@@ -204,7 +208,7 @@ export const en = {
   cabinFront: "Front",
   cabinMiddle: "Middle",
   cabinRear: "Rear",
-  preferredSide: "Preferred side: {side}. Family planner highlights up to {count} adjacent seat{plural}.",
+  preferredSide: "Preferred side: {side}. Family planner highlights up to {count} adjacent {seats}.",
   eitherWindow: "either window",
   recommendedWindow: "Recommended window",
   familyBlock: "Family block",
@@ -284,6 +288,8 @@ export const en = {
   installHint: "Install SunSeat for offline solar calculations.",
   sideBoth: "either window, depending on the curve",
   minutes: "{n} min",
+  seatSingular: "seat",
+  seatPlural: "seats",
 } as const;
 
 export type MessageKey = keyof typeof en;

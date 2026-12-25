@@ -1,4 +1,4 @@
-const CACHE = "sunseat-shell-v6";
+const CACHE = "sunseat-shell-v7";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
 
 self.addEventListener("install", (event) => {
@@ -40,18 +40,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Network-first so a new deploy is not stuck behind a stale hashed bundle.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetched = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            void caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || fetched;
-    }),
+    fetch(request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          void caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request)),
   );
 });

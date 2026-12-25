@@ -236,6 +236,22 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
     await expect(page.locator(".train-miss")).toContainText(/real train database/i);
   });
 
+  test("finds Khammam by station code and keeps 3E side-middle berths", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByText(/real train numbers/i)).toBeVisible();
+    const from = page.locator(".place-field input").nth(0);
+    await from.fill("KMT");
+    await expect(page.locator(".suggest button").first()).toContainText(/KMT|Khammam/i);
+    await page.locator(".suggest button").first().click();
+    await expect(from).toHaveValue(/KMT|Khammam/i);
+
+    await page.getByRole("tab", { name: "Seats" }).click();
+    await page.locator(".seat-controls select").first().selectOption("3e");
+    await expect(page.locator(".sleeper-bay").first()).toContainText("SM");
+    await expect(page.locator(".sleeper-bay").first()).toContainText("SU");
+    await expect(page.locator(".sleeper-bay").first().locator("[data-seat='9 SU']")).toBeVisible();
+  });
+
   test("deduplicates recent searches for the same Chennai to Bengaluru route", async ({ page }) => {
     await page.goto("/");
     await page.locator(".presets button").filter({ hasText: "Chennai → Bengaluru" }).click();
@@ -331,6 +347,14 @@ test.describe("Phase 4-6 weather, scenic, UX, and PWA", () => {
     await expect(page.getByRole("button", { name: "Best Sun Views" })).toHaveClass(/on/);
     await page.getByRole("tab", { name: "Seats" }).click();
     await expect(page.locator(".seat-controls select").first()).toHaveValue("3a");
+  });
+
+  test("restores a train-database station from a shared URL", async ({ page }) => {
+    await page.goto("/?mode=train&from=station-kmt&to=station-bza&date=2026-12-25&time=08:00&dur=180&pref=shade");
+    await expect(page.locator(".place-field input").nth(0)).toHaveValue(/KMT|Khammam/i);
+    await expect(page.locator(".place-field input").nth(1)).toHaveValue(/BZA|Vijayawada/i);
+    await expect(page.locator('input[type="number"]')).toHaveValue("180");
+    await expect(page.locator(".verdict h2")).toBeVisible();
   });
 
   test("exposes a PWA manifest and registers a service worker", async ({ page }) => {

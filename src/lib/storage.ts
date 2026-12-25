@@ -1,4 +1,4 @@
-import { getPlace } from "./places";
+import { resolvePlace } from "./trains";
 import type { TravelMode } from "./types";
 
 export interface SavedRoute {
@@ -35,7 +35,7 @@ function writeList(key: string, items: SavedRoute[]) {
 }
 
 function normalizePlaceId(id: string): string {
-  const place = getPlace(id);
+  const place = resolvePlace(id);
   if (!place) return id.trim().toLowerCase();
   return (place.corridorKey || place.city || id).trim().toLowerCase();
 }

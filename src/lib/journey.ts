@@ -190,7 +190,7 @@ function placeLabel(
   if (origin && haversineKm({ lat, lon }, origin) < 28) return origin.city;
   if (destination && haversineKm({ lat, lon }, destination) < 28) return destination.city;
   const near = nearestPlace(lat, lon);
-  if (!near) return fallback;
+  if (!near) return fallback === origin?.city ? "en route" : fallback;
   return near.city;
 }
 
@@ -251,9 +251,7 @@ function findHorizonCrossing(
     if (rising ? up : !up) hi = mid;
     else lo = mid;
   }
-  const at = (lo + hi) / 2;
-  if (at <= 0.4 || at >= durationMin - 0.4) return null;
-  return at;
+  return (lo + hi) / 2;
 }
 
 function windowName(mode: TravelMode, side: WindowSide): string {

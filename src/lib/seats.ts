@@ -127,12 +127,34 @@ function sleeperBayLayout(
   name: string,
   nameKey: string,
   bays: number,
-  berthsPerBay: 6 | 8,
+  berthsPerBay: 6 | 8 | 9,
 ): SeatLayout {
   const seats: SeatCell[] = [];
   for (let bay = 1; bay <= bays; bay += 1) {
     const base = (bay - 1) * berthsPerBay;
-    if (berthsPerBay === 8) {
+    if (berthsPerBay === 9) {
+      const pattern: { offset: number; tag: string; col: number; window: boolean; kind: SeatKind; side: WindowSide }[] = [
+        { offset: 1, tag: "LB", col: 0, window: true, kind: "berth", side: "left" },
+        { offset: 2, tag: "MB", col: 1, window: false, kind: "berth", side: "left" },
+        { offset: 3, tag: "UB", col: 2, window: true, kind: "berth", side: "left" },
+        { offset: 4, tag: "LB", col: 0, window: true, kind: "berth", side: "left" },
+        { offset: 5, tag: "MB", col: 1, window: false, kind: "berth", side: "left" },
+        { offset: 6, tag: "UB", col: 2, window: true, kind: "berth", side: "left" },
+        { offset: 7, tag: "SL", col: 4, window: true, kind: "side", side: "right" },
+        { offset: 8, tag: "SM", col: 4, window: false, kind: "side", side: "right" },
+        { offset: 9, tag: "SU", col: 4, window: true, kind: "side", side: "right" },
+      ];
+      for (const item of pattern) {
+        const number = String(base + item.offset);
+        const bench = item.offset <= 3 ? "bench-a" : item.offset <= 6 ? "bench-b" : "side";
+        seats.push(
+          cell(`${id}-${number}`, number, item.tag, bay, item.col, item.side, item.kind, item.window, {
+            bay,
+            group: bench,
+          }),
+        );
+      }
+    } else if (berthsPerBay === 8) {
       const pattern: { offset: number; tag: string; col: number; window: boolean; kind: SeatKind; side: WindowSide }[] = [
         { offset: 1, tag: "LB", col: 0, window: true, kind: "berth", side: "left" },
         { offset: 2, tag: "MB", col: 1, window: false, kind: "berth", side: "left" },
@@ -180,15 +202,18 @@ function sleeperBayLayout(
     name,
     nameKey,
     rows: bays,
-    cols: berthsPerBay === 8 ? 5 : 4,
+    cols: berthsPerBay === 6 ? 4 : 5,
     seats,
     windowLetters: [],
     notes: [
       "Indian railway coaches can face either direction. A berth number cannot guarantee a fixed compass side until you board and see which way the coach is moving.",
       "Lower berths (LB) sit by the main-cabin window. Side lower (SL) sits by the opposite window.",
+      ...(id === "3e"
+        ? ["AC 3 Economy adds a side-middle berth (SM) between SL and SU, so each bay has 9 berths."]
+        : []),
     ],
     render: "sleeper-bay",
-    aisleAfter: [berthsPerBay === 8 ? 2 : 1],
+    aisleAfter: [berthsPerBay === 6 ? 1 : 2],
   };
 }
 
@@ -238,7 +263,7 @@ function firstClassLayout(): SeatLayout {
 export const TRAIN_LAYOUTS: SeatLayout[] = [
   sleeperBayLayout("sl", "Sleeper (SL)", "layoutSl", 9, 8),
   sleeperBayLayout("3a", "AC 3 Tier (3A)", "layout3a", 9, 8),
-  sleeperBayLayout("3e", "AC 3 Economy (3E)", "layout3e", 9, 8),
+  sleeperBayLayout("3e", "AC 3 Economy (3E)", "layout3e", 9, 9),
   sleeperBayLayout("2a", "AC 2 Tier (2A)", "layout2a", 9, 6),
   firstClassLayout(),
   chairCoach("cc", "Chair Car (CC)", "layoutCc", 16, 5, 3, TAGS_CC),

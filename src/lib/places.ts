@@ -1,3 +1,4 @@
+import { compactSearch, fuzzyClose, normalizeSearch, tokensAllPresent } from "./searchText";
 import type { Place, PlaceKind, TravelMode } from "./types";
 
 type CityRow = [name: string, lat: number, lon: number, region: string, aliases?: string];
@@ -966,25 +967,44 @@ function haystack(place: Place): string {
     .toLowerCase();
 }
 
-export function searchPlaces(query: string, mode: TravelMode, limit = 8): Place[] {
+function scorePlace(place: Place, query: string): number {
+  const q = normalizeSearch(query);
+  const compactQ = compactSearch(query);
+  const code = place.code?.toLowerCase() ?? "";
+  const name = normalizeSearch(place.name);
+  const city = normalizeSearch(place.city);
+  const aliases = place.aliases.map((alias) => normalizeSearch(alias));
+  if (code === q) return 100;
+  if (aliases.some((alias) => alias === q)) return 96;
+  if (name === q) return 92;
+  if (city === q && place.kind === "city") return 92;
+  if (city === q) return 74;
+  if (compactQ.length >= 4 && (compactSearch(place.name) === compactQ || compactSearch(place.city) === compactQ)) return 90;
+  if (code.startsWith(q)) return 84;
+  if (name.startsWith(q) || city.startsWith(q)) return 76;
+  if (tokensAllPresent(haystack(place), query)) return 68;
+  // Short codes such as "WL" must not match unrelated names like "Aizawl".
+  if (q.length >= 3 && haystack(place).includes(q)) return 60;
+  if (compactQ.length >= 4 && compactSearch(haystack(place)).includes(compactQ)) return 58;
+  if (fuzzyClose(compactQ, compactSearch(place.name)) || fuzzyClose(compactQ, compactSearch(place.city))) return 54;
+  if (aliases.some((alias) => fuzzyClose(compactQ, compactSearch(alias)))) return 52;
+  return 0;
+}
+
+export function searchPlaces(query: string, mode: TravelMode, limit = 8, extra: Place[] = []): Place[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const scored: { place: Place; score: number }[] = [];
-  for (const place of PLACES) {
+  const pool = extra.length ? [...PLACES, ...extra] : PLACES;
+  const seenIds = new Set<string>();
+  for (const place of pool) {
+    if (seenIds.has(place.id)) continue;
+    seenIds.add(place.id);
     if (!place.modes.includes(mode) && place.kind !== "city") continue;
     if (place.kind === "city" && mode === "flight" && place.country === "India") {
       // Cities remain searchable for flights; airports rank higher on code matches.
     }
-    const code = place.code?.toLowerCase() ?? "";
-    const name = place.name.toLowerCase();
-    const city = place.city.toLowerCase();
-    let score = 0;
-    if (code === q) score = 100;
-    else if (place.aliases.some((alias) => alias.toLowerCase() === q)) score = 96;
-    else if (name === q || city === q) score = 92;
-    else if (code.startsWith(q)) score = 84;
-    else if (name.startsWith(q) || city.startsWith(q)) score = 76;
-    else if (haystack(place).includes(q)) score = 60;
+    let score = scorePlace(place, query);
     if (score === 0) continue;
     if (mode === "flight" && place.kind === "airport") score += 6;
     if (mode === "train" && place.kind === "station") score += 6;
@@ -1017,7 +1037,7 @@ export function nearestPlace(lat: number, lon: number): Place | null {
       best = place;
     }
   }
-  if (!best || bestKm > 80) return null;
+  if (!best || bestKm > 250) return null;
   return best;
 }
 
