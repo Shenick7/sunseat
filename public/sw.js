@@ -1,4 +1,4 @@
-const CACHE = "sunseat-shell-v6";
+const CACHE = "sunseat-shell-v7";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
 
 self.addEventListener("install", (event) => {
@@ -36,6 +36,23 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(() => caches.match("/index.html").then((cached) => cached || caches.match("/"))),
+    );
+    return;
+  }
+
+  // Train data: network-first so timetable updates are never stale,
+  // cache only as the offline fallback.
+  if (url.pathname.startsWith("/data/")) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            void caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request)),
     );
     return;
   }

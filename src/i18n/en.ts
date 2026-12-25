@@ -39,6 +39,7 @@ export const en = {
   trainSegmentSummary: "{from} {dep} → {to} {arr} · {duration}",
   trainStopNoCoords: "coordinates not in database",
   trainRouteLoading: "Loading route stops…",
+  trainEndpointNoCoords: "One end station has no coordinates in the database, so shade is calculated between the nearest stops that do — change Boarding/Alighting below if needed.",
   trainSearchAria: "Train search suggestions",
   from: "From",
   to: "To",

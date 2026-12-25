@@ -53,6 +53,13 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
         placeholder={placeholder}
         autoComplete="off"
         spellCheck={false}
+        role="combobox"
+        aria-expanded={open && Boolean(query.trim()) && results.length > 0}
+        aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={
+          open && results[active] ? `${id}-option-${results[active].id}` : undefined
+        }
         onFocus={() => setOpen(true)}
         onBlur={() => {
           window.setTimeout(() => {
@@ -82,11 +89,14 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
         }}
       />
       {open && query.trim() && results.length > 0 && (
-        <ul className="suggest" role="listbox">
+        <ul className="suggest" role="listbox" id={`${id}-list`} aria-label={label}>
           {results.map((place, index) => (
             <li key={place.id}>
               <button
                 type="button"
+                id={`${id}-option-${place.id}`}
+                role="option"
+                aria-selected={index === active}
                 className={index === active ? "active" : ""}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(place)}

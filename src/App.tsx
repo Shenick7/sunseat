@@ -34,6 +34,7 @@ import {
   runsOn,
   searchTrains,
   stationPlace,
+  stationPlaceById,
   trainDbLoaded,
   trainSegmentTiming,
   trainStopPlace,
@@ -166,6 +167,13 @@ function SunSeatApp() {
   const [serviceQuery, setServiceQuery] = useState("");
   const [trainDbReady, setTrainDbReady] = useState(trainDbLoaded());
   const [trainDbFailed, setTrainDbFailed] = useState(false);
+  // The train DB is ~1.9 MB raw; load it only when the user reaches for
+  // train search (or a shared/saved station route needs resolving).
+  const [trainDbWanted, setTrainDbWanted] = useState(
+    () =>
+      Boolean(shared?.originId && !getPlace(shared.originId)) ||
+      Boolean(shared?.destId && !getPlace(shared.destId)),
+  );
   const [selectedTrain, setSelectedTrain] = useState<TrainRecord | null>(null);
   const [trainRoute, setTrainRoute] = useState<TrainStop[] | null>(null);
   const [boardingIndex, setBoardingIndex] = useState(0);
@@ -265,8 +273,16 @@ function SunSeatApp() {
     setPlaying(false);
   }
 
+  const shareWriteArmed = useRef(false);
   useEffect(() => {
     if (!result) return;
+    // Don't overwrite a shared station-route URL (or pollute Recent) with
+    // the default route before the train DB resolves the shared ids, and
+    // don't record the untouched default route on first load.
+    if (!shareWriteArmed.current) {
+      shareWriteArmed.current = true;
+      return;
+    }
     setRecent(
       rememberRoute({
         mode,
@@ -365,13 +381,34 @@ function SunSeatApp() {
     : null;
 
   useEffect(() => {
-    if (mode !== "train" || trainDbReady) return;
+    if (!trainDbWanted || trainDbReady) return;
     let cancelled = false;
     loadTrainDb()
       .then(() => { if (!cancelled) setTrainDbReady(true); })
       .catch(() => { if (!cancelled) setTrainDbFailed(true); });
     return () => { cancelled = true; };
-  }, [mode, trainDbReady]);
+  }, [trainDbWanted, trainDbReady]);
+
+  // Shared links for train-segment routes carry station-<code> ids that are
+  // not in the built-in place list; resolve them once the DB arrives.
+  const sharedStationRestored = useRef(false);
+  useEffect(() => {
+    if (!trainDbReady || sharedStationRestored.current || !shared) return;
+    sharedStationRestored.current = true;
+    const nextOrigin =
+      shared.originId && !getPlace(shared.originId) ? stationPlaceById(shared.originId) : null;
+    const nextDest =
+      shared.destId && !getPlace(shared.destId) ? stationPlaceById(shared.destId) : null;
+    if (!nextOrigin && !nextDest) return;
+    const finalOrigin = nextOrigin ?? origin;
+    const finalDest = nextDest ?? destination;
+    if (finalOrigin && finalDest) {
+      setKeepDurationForRoute(`${finalOrigin.id}|${finalDest.id}|${shared.mode ?? "train"}`);
+    }
+    if (nextOrigin) setOrigin(nextOrigin);
+    if (nextDest) setDestination(nextDest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trainDbReady]);
 
   const serviceHits = mode === "train" && trainDbReady ? searchTrains(serviceQuery) : [];
   const unknownTrain = isUnknownTrainNumber(serviceQuery, mode);
@@ -388,21 +425,49 @@ function SunSeatApp() {
   function applyTrain(train: TrainRecord) {
     const nextOrigin = stationPlace(train.from[0], train.from[1]) ?? getPlace(`station-${(train.from[0] ?? "").toLowerCase()}`);
     const nextDest = stationPlace(train.to[0], train.to[1]) ?? getPlace(`station-${(train.to[0] ?? "").toLowerCase()}`);
-    if (!nextOrigin || !nextDest) return;
-    setKeepDurationForRoute(`${nextOrigin.id}|${nextDest.id}|train`);
-    setOrigin(nextOrigin);
-    setDestination(nextDest);
+    // Even when an endpoint has no coordinates in the database, select the
+    // train and open its route: the boarding/alighting picker can still
+    // calculate shade for the stops that do have coordinates. Never a
+    // silent no-op.
     setSelectedTrain(train);
     setTrainRoute(null);
     setBoardingIndex(0);
     setAlightingIndex(0);
     setBoardingDayOffset(0);
+    if (nextOrigin && nextDest) {
+      setKeepDurationForRoute(`${nextOrigin.id}|${nextDest.id}|train`);
+      setOrigin(nextOrigin);
+      setDestination(nextDest);
+    }
     const request = ++trainRouteRequest.current;
     loadTrainRoute(train)
       .then((route) => {
         if (trainRouteRequest.current !== request) return;
         setTrainRoute(route);
-        if (route.length >= 2) setAlightingIndex(route.length - 1);
+        if (route.length < 2) return;
+        if (nextOrigin && nextDest) {
+          setAlightingIndex(route.length - 1);
+          if (train.src === 0) {
+            // Route-stop timing is authoritative: 75 shipped records have a
+            // duration short by 1-2 days (missing day numbers in source).
+            const timing = trainSegmentTiming(route, 0, route.length - 1);
+            if (timing) {
+              setTime(timing.dep);
+              setDurationMin(clampDuration(timing.durationMin));
+              setDurationEdited(true);
+              setDurationDraft(null);
+            }
+          }
+          return;
+        }
+        const firstUsable = route.findIndex((stop) => trainStopPlace(stop));
+        let lastUsable = -1;
+        for (let i = route.length - 1; i >= 0; i--) {
+          if (trainStopPlace(route[i])) { lastUsable = i; break; }
+        }
+        if (firstUsable >= 0 && lastUsable > firstUsable) {
+          applySegment(train, route, firstUsable, lastUsable);
+        }
       })
       .catch(() => {
         if (trainRouteRequest.current === request) setTrainRoute([]);
@@ -432,7 +497,12 @@ function SunSeatApp() {
   }
 
   function applyTrainSegment(route: TrainStop[], nextBoarding: number, nextAlighting: number) {
-    if (!selectedTrain || nextAlighting <= nextBoarding) return;
+    if (!selectedTrain) return;
+    applySegment(selectedTrain, route, nextBoarding, nextAlighting);
+  }
+
+  function applySegment(train: TrainRecord, route: TrainStop[], nextBoarding: number, nextAlighting: number) {
+    if (nextAlighting <= nextBoarding) return;
     const boardingPlace = trainStopPlace(route[nextBoarding]);
     const alightingPlace = trainStopPlace(route[nextAlighting]);
     if (!boardingPlace || !alightingPlace) return;
@@ -441,7 +511,7 @@ function SunSeatApp() {
     setKeepDurationForRoute(`${boardingPlace.id}|${alightingPlace.id}|train`);
     setOrigin(boardingPlace);
     setDestination(alightingPlace);
-    if (selectedTrain.src === 0) {
+    if (train.src === 0) {
       // Official timetable: segment departure, duration and boarding date
       // all come from the real stops, so shade covers only this segment.
       const timing = trainSegmentTiming(route, nextBoarding, nextAlighting);
@@ -462,14 +532,31 @@ function SunSeatApp() {
   }
 
   function applySaved(route: SavedRoute) {
-    const nextOrigin = getPlace(route.originId);
-    const nextDest = getPlace(route.destId);
-    if (!nextOrigin || !nextDest) return;
-    clearSelectedTrain();
-    setMode(route.mode);
-    setOrigin(nextOrigin);
-    setDestination(nextDest);
-    setDurationEdited(false);
+    const finish = (nextOrigin: Place | null, nextDest: Place | null) => {
+      if (!nextOrigin || !nextDest) return;
+      clearSelectedTrain();
+      setMode(route.mode);
+      setOrigin(nextOrigin);
+      setDestination(nextDest);
+      setDurationEdited(false);
+    };
+    const nextOrigin = getPlace(route.originId) ?? stationPlaceById(route.originId);
+    const nextDest = getPlace(route.destId) ?? stationPlaceById(route.destId);
+    if (nextOrigin && nextDest) {
+      finish(nextOrigin, nextDest);
+      return;
+    }
+    // Station-id routes need the train DB; load it, then apply.
+    setTrainDbWanted(true);
+    loadTrainDb()
+      .then(() => {
+        setTrainDbReady(true);
+        finish(
+          getPlace(route.originId) ?? stationPlaceById(route.originId),
+          getPlace(route.destId) ?? stationPlaceById(route.destId),
+        );
+      })
+      .catch(() => setTrainDbFailed(true));
   }
 
   function applyCorridor(id: string) {
@@ -656,7 +743,7 @@ function SunSeatApp() {
               aria-expanded={serviceOpen && (serviceHits.length > 0 || unknownTrain)}
               aria-controls="train-search-list"
               aria-autocomplete="list"
-              onFocus={() => setServiceOpen(true)}
+              onFocus={() => { setServiceOpen(true); setTrainDbWanted(true); }}
               onBlur={() => {
                 window.setTimeout(() => setServiceOpen(false), 120);
               }}
@@ -710,7 +797,7 @@ function SunSeatApp() {
                 {t("unknownTrain", { code: serviceQuery.trim() })}
               </p>
             )}
-            {!trainDbReady && !trainDbFailed && <p className="hint" role="status">{t("trainDbLoading")}</p>}
+            {trainDbWanted && !trainDbReady && !trainDbFailed && <p className="hint" role="status">{t("trainDbLoading")}</p>}
             {trainDbFailed && <p className="hint train-miss" role="status">{t("trainDbFailed")}</p>}
             {trainDbReady && (
               <p className="hint">
@@ -729,6 +816,10 @@ function SunSeatApp() {
                   {selectedTrain.classes?.length ? ` · ${selectedTrain.classes.join(" ")}` : ""}
                 </p>
                 <p>{selectedTrain.src === 0 ? t("trainSourceTag") : t("trainSourceArchived")}</p>
+                {(!stationPlace(selectedTrain.from[0], selectedTrain.from[1]) ||
+                  !stationPlace(selectedTrain.to[0], selectedTrain.to[1])) && (
+                  <p className="train-miss">{t("trainEndpointNoCoords")}</p>
+                )}
                 {runsOn(selectedTrain, addDaysIso(date, -boardingDayOffset)) === false && (
                   <p className="train-miss">{t("trainNotRunning")}</p>
                 )}
