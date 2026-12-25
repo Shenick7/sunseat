@@ -37,6 +37,7 @@ import {
   stationPlaceById,
   trainDbLoaded,
   trainSegmentTiming,
+  trainDisplayName,
   trainStopPlace,
   type TrainRecord,
   type TrainStop,
@@ -52,10 +53,10 @@ import {
   zonedTimeToUtc,
 } from "./lib/time";
 import { loadJourneyWeather, summariseJourneyWeather, type WeatherState } from "./lib/weather";
-import type { Place, Priority, TravelMode } from "./lib/types";
+import type { Place, Priority, TravelMode, Waypoint } from "./lib/types";
 import { I18nProvider, useI18n } from "./i18n/I18nContext";
 import { localizedVerdict, type MessageKey } from "./i18n";
-import { defaultLayoutId } from "./lib/seats";
+import { defaultLayoutId, layoutsForMode } from "./lib/seats";
 
 const SeatMap = lazy(async () => {
   const mod = await import("./components/SeatMap");
@@ -158,8 +159,13 @@ function SunSeatApp() {
   const [durationMin, setDurationMin] = useState(shared?.durationMin ?? estimateDurationMin(initialDistance, initialMode));
   const [durationEdited, setDurationEdited] = useState(Boolean(shared?.durationMin));
   const [durationDraft, setDurationDraft] = useState<string | null>(null);
+  // Minutes last auto-filled from the official timetable, to label them honestly.
+  const [timetableDuration, setTimetableDuration] = useState<number | null>(null);
   const [priority, setPriority] = useState<Priority>(shared?.priority ?? "shade");
-  const [layoutId, setLayoutId] = useState(shared?.layoutId || defaultLayoutId(initialMode));
+  const [layoutIdRaw, setLayoutId] = useState(shared?.layoutId || defaultLayoutId(initialMode));
+  // A preset or saved route can switch mode without resetting the layout;
+  // never share or show a train coach layout on a bus or flight.
+  const layoutId = layoutsForMode(mode).some((item) => item.id === layoutIdRaw) ? layoutIdRaw : defaultLayoutId(mode);
   const [scrub, setScrub] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [shareNote, setShareNote] = useState("");
@@ -229,7 +235,21 @@ function SunSeatApp() {
     };
   }, []);
 
-  const distanceKm = origin && destination ? routeDistanceKm(origin, destination, mode) : 0;
+  // Real timetable halts between the boarding and alighting stops, so a
+  // picked train is analysed along its own line (not a generic corridor).
+  const trainVia = useMemo<Waypoint[] | undefined>(() => {
+    if (mode !== "train" || !selectedTrain || !trainRoute || alightingIndex <= boardingIndex) return undefined;
+    const boarding = trainRoute[boardingIndex] ? trainStopPlace(trainRoute[boardingIndex]) : null;
+    const alighting = trainRoute[alightingIndex] ? trainStopPlace(trainRoute[alightingIndex]) : null;
+    if (!boarding || !alighting || boarding.id !== origin?.id || alighting.id !== destination?.id) return undefined;
+    const via: Waypoint[] = [];
+    for (let i = boardingIndex + 1; i < alightingIndex; i += 1) {
+      const stop = trainStopPlace(trainRoute[i]);
+      if (stop) via.push({ lat: stop.lat, lon: stop.lon, label: stop.city });
+    }
+    return via.length ? via : undefined;
+  }, [mode, selectedTrain, trainRoute, boardingIndex, alightingIndex, origin, destination]);
+  const distanceKm = origin && destination ? routeDistanceKm(origin, destination, mode, trainVia) : 0;
   const routeKey = `${origin?.id ?? ""}|${destination?.id ?? ""}|${mode}`;
   const [seenRoute, setSeenRoute] = useState(routeKey);
   if (routeKey !== seenRoute) {
@@ -261,8 +281,9 @@ function SunSeatApp() {
       departureUtc,
       durationMin: activeDuration,
       priority,
+      via: trainVia,
     });
-  }, [origin, destination, date, time, activeDuration, mode, priority]);
+  }, [origin, destination, date, time, activeDuration, mode, priority, trainVia]);
   const journeyKey = result
     ? `${result.origin.id}|${result.destination.id}|${result.departureUtc.getTime()}|${result.durationMin}|${mode}`
     : "";
@@ -454,6 +475,7 @@ function SunSeatApp() {
             if (timing) {
               setTime(timing.dep);
               setDurationMin(clampDuration(timing.durationMin));
+              setTimetableDuration(clampDuration(timing.durationMin));
               setDurationEdited(true);
               setDurationDraft(null);
             }
@@ -477,13 +499,14 @@ function SunSeatApp() {
       setTime(train.dep);
       if (train.dur) {
         setDurationMin(clampDuration(train.dur));
+        setTimetableDuration(clampDuration(train.dur));
         setDurationEdited(true);
       } else setDurationEdited(false);
     } else {
       // Archived 2016 supplement: route only, times come from the ticket.
       setDurationEdited(false);
     }
-    setServiceQuery(`${train.n} · ${train.name}`);
+    setServiceQuery(`${train.n} · ${trainDisplayName(train)}`);
     setServiceOpen(false);
   }
 
@@ -518,6 +541,7 @@ function SunSeatApp() {
       if (timing) {
         setTime(timing.dep);
         setDurationMin(clampDuration(timing.durationMin));
+        setTimetableDuration(clampDuration(timing.durationMin));
         setDurationEdited(true);
         setDurationDraft(null);
         if (timing.boardingDayOffset !== boardingDayOffset) {
@@ -779,7 +803,7 @@ function SunSeatApp() {
                       onClick={() => applyTrain(service)}
                     >
                       <strong>
-                        {service.n} · {service.name}
+                        {service.n} · {trainDisplayName(service)}
                       </strong>
                       <span>
                         {service.from[1]} → {service.to[1]}
@@ -807,7 +831,7 @@ function SunSeatApp() {
             {selectedTrain && (
               <div className="hint train-selected" role="status">
                 <p>
-                  <strong>{selectedTrain.n} · {selectedTrain.name}</strong>
+                  <strong>{selectedTrain.n} · {trainDisplayName(selectedTrain)}</strong>
                   {" · "}{selectedTrain.from[1]} → {selectedTrain.to[1]}
                   {selectedTrain.src === 0 && selectedTrain.dep
                     ? ` · ${t("trainDepArr", { dep: selectedTrain.dep, arr: selectedTrain.arr ?? "—" })}`
@@ -973,7 +997,11 @@ function SunSeatApp() {
         <p className="hint">
           {origin ? t("timesUse", { city: origin.city, tz: origin.tz.replace("_", " ") }) : t("chooseRoute")}{" "}
           {distanceKm > 0 ? t("aboutDistance", { km: Math.round(distanceKm), duration: formatDuration(activeDuration, locale) }) : ""}
-          {durationEdited ? ` ${t("durationEdited")}` : ` ${t("durationEstimated")}`}
+          {selectedTrain?.src === 0 && durationEdited && timetableDuration === activeDuration
+            ? ` ${t("durationTimetable")}`
+            : durationEdited
+              ? ` ${t("durationEdited")}`
+              : ` ${t("durationEstimated")}`}
         </p>
 
         <div className="chip-row">

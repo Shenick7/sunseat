@@ -58,8 +58,9 @@ export function PlannerPanel({
         durationMin,
         priority,
         times: [...DEFAULT_COMPARE_TIMES, customTime].filter((value, index, all) => all.indexOf(value) === index),
+        via: result.via,
       }),
-    [mode, origin, destination, date, durationMin, priority, customTime],
+    [mode, origin, destination, date, durationMin, priority, customTime, result.via],
   );
 
   const returnPlan = useMemo(

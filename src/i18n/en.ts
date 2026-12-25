@@ -53,6 +53,7 @@ export const en = {
   chooseRoute: "Choose a route.",
   aboutDistance: "About {km} km · {duration}.",
   durationEdited: "Duration edited.",
+  durationTimetable: "Duration from the official timetable.",
   durationEstimated: "Duration estimated from distance.",
   reverseJourney: "Reverse journey",
   favouriteRoute: "Favourite route",

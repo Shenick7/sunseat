@@ -889,7 +889,8 @@ for (const [name, lat, lon, region, aliases] of INDIA_CITIES) {
 }
 
 for (const [code, name, city, lat, lon, region] of STATIONS) {
-  if (code.endsWith("2")) continue;
+  // Duplicate rows carry a made-up suffix (MAO2, ED3); never show those codes.
+  if (/\d$/.test(code)) continue;
   add(
     makePlace({
       id: `station-${code.toLowerCase()}`,
@@ -966,6 +967,12 @@ function haystack(place: Place): string {
     .toLowerCase();
 }
 
+/** The main long-distance terminal for a city name typed on its own. */
+const MAIN_TERMINALS = new Set([
+  "MAS", "CSMT", "NDLS", "SBC", "HWH", "SC", "PUNE", "MAO", "TPTY", "ADI", "JP", "LKO",
+  "BBS", "PNBE", "GHY", "TVC", "ERS", "CBE", "MDU", "BPL", "NGP", "BZA", "VSKP", "MYS",
+]);
+
 export function searchPlaces(query: string, mode: TravelMode, limit = 8): Place[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
@@ -980,15 +987,19 @@ export function searchPlaces(query: string, mode: TravelMode, limit = 8): Place[
     const city = place.city.toLowerCase();
     let score = 0;
     if (code === q) score = 100;
-    else if (place.aliases.some((alias) => alias.toLowerCase() === q)) score = 96;
-    else if (name === q || city === q) score = 92;
+    else if (name === q) score = 96;
+    else if (place.aliases.some((alias) => alias.toLowerCase() === q)) score = 94;
+    else if (city === q) score = 92;
     else if (code.startsWith(q)) score = 84;
     else if (name.startsWith(q) || city.startsWith(q)) score = 76;
     else if (haystack(place).includes(q)) score = 60;
     if (score === 0) continue;
     if (mode === "flight" && place.kind === "airport") score += 6;
     if (mode === "train" && place.kind === "station") score += 6;
-    if (mode === "bus" && place.kind === "city") score += 4;
+    if (mode === "train" && place.code && MAIN_TERMINALS.has(place.code)) score += 3;
+    // Buses start from the city, not the airport that shares its name.
+    if (mode === "bus" && place.kind === "city") score += 8;
+    if (mode === "bus" && place.kind === "airport") score -= 8;
     if (place.country === "India") score += 1;
     scored.push({ place, score });
   }
