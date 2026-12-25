@@ -55,7 +55,7 @@ describe("audit 2026-12-25 search and restore", () => {
   it("resolves timetable endpoints whose code is missing or stored as the name", () => {
     expect(resolveTrainEndpoint(null, "RKMP")?.code).toBe("RKMP");
     expect(resolveTrainEndpoint(null, "Bengaluru")?.city.toLowerCase()).toMatch(/bengaluru|bangalore/);
-    expect(resolveTrainEndpoint(null, "Bengaluru")?.id).toBe("city-bengaluru");
+    expect(resolveTrainEndpoint(null, "Bengaluru")?.code).toBe("SBC");
     expect(resolveTrainEndpoint(null, "Yog Nagri Rishikesh")?.code).toBe("RKSH");
     expect(resolveTrainEndpoint("LFG", "Lower Haflong")).toBeNull();
     const trains = "0123456789".split("").flatMap((d) => JSON.parse(readFileSync(`public/data/trains-${d}.json`, "utf8")));

@@ -23,7 +23,18 @@ function readList(key: string): SavedRoute[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as SavedRoute[];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((i) => i && typeof i.originId === "string" && typeof i.destId === "string" && ["train","bus","flight"].includes(i.mode));
+    return parsed
+      .slice(0, 64)
+      .filter(
+        (i) =>
+          i &&
+          typeof i.originId === "string" &&
+          typeof i.destId === "string" &&
+          typeof i.originLabel === "string" &&
+          typeof i.destLabel === "string" &&
+          ["train", "bus", "flight"].includes(i.mode),
+      )
+      .map((i) => ({ ...i, savedAt: Number.isFinite(i.savedAt) ? i.savedAt : 0 }));
   } catch {
     return [];
   }

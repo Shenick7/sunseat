@@ -57,14 +57,19 @@ export function compareDepartureTimes(options: {
   }
   if (slots.length === 0) return slots;
 
+  const anyDaylight = slots.some((slot) => slot.result.daylightMin >= 1);
   const scored = slots.map((slot) => {
     const leftScore = slot.result.leftShadePct - slot.result.leftHarshMin * 0.15;
     const rightScore = slot.result.rightShadePct - slot.result.rightHarshMin * 0.15;
     const shade = Math.max(leftScore, rightScore);
-    const harsh = 0;
-    const nightBonus = slot.result.daylightMin < 1 ? 8 : 0;
-    const viewBonus = options.priority === "views" ? slot.result.events.length * 6 : 0;
-    return { slot, score: shade - harsh * 0.15 + nightBonus + viewBonus };
+    // A fully-night slot is 100% "shade" but recommends travelling in the
+    // dark; never recommend it while a daylight slot exists.
+    const nightPenalty = anyDaylight && slot.result.daylightMin < 1 ? 60 : 0;
+    const viewBonus =
+      options.priority === "views"
+        ? slot.result.events.length * 6 + Math.min(slot.result.daylightMin, 240) / 24
+        : 0;
+    return { slot, score: shade - nightPenalty + viewBonus };
   });
   scored.sort((a, b) => b.score - a.score);
   const bestTime = scored[0]?.slot.time;

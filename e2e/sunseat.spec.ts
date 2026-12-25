@@ -238,8 +238,8 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
 
   test("finds Khammam by station code and keeps 3E side-middle berths", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText(/real train numbers/i)).toBeVisible();
     const from = page.locator(".place-field input").nth(0);
+    await from.click();
     await from.fill("KMT");
     await expect(page.locator(".suggest button").first()).toContainText(/KMT|Khammam/i);
     await page.locator(".suggest button").first().click();
@@ -254,6 +254,7 @@ test.describe("authentic seat maps, train search, recents, and form alignment", 
 
   test("deduplicates recent searches for the same Chennai to Bengaluru route", async ({ page }) => {
     await page.goto("/");
+    await page.locator(".presets button").filter({ hasText: "Mumbai → Goa" }).click();
     await page.locator(".presets button").filter({ hasText: "Chennai → Bengaluru" }).click();
     await expect(page.locator(".saved-routes")).toContainText("Recent searches");
     const chips = page.locator(".saved-routes .chip-row").last().locator("button");

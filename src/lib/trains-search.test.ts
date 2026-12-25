@@ -9,6 +9,7 @@ import {
   searchTrains,
   setTrainDbForTest,
   stationPlace,
+  stationPlaceById,
   trainSegmentTiming,
   trainStopPlace,
   type TrainStop,
@@ -52,6 +53,38 @@ describe("real train database", () => {
     for (const code of ["AB", "KPD", "JTJ", "AJJ", "MYS", "TPTY", "RU", "CBE", "MAS", "SBC", "NDLS", "CSMT", "MAO"]) {
       expect(searchPlaces(code, "train")[0]?.code).toBe(code);
     }
+  });
+
+  it("resolves timetable name variants and newer terminals", () => {
+    // These endpoints previously resolved to null, so tapping the train
+    // silently did nothing (470 trains affected).
+    expect(stationPlace("SMVB", "Sir M Vishvesvaraya Terminal")?.code).toBe("SMVB");
+    expect(stationPlace(null, "SMVB")?.code).toBe("SMVB");
+    expect(stationPlace(null, "Naharlagun")?.code).toBe("NHLN");
+    expect(stationPlace(null, "Godda")?.code).toBe("GODA");
+    expect(stationPlace(null, "Vasco-de-Gama")?.code).toBe("VSG");
+    expect(stationPlace(null, "Kolhapur")?.code).toBe("KOP");
+    expect(stationPlace(null, "Chhatrapati Shahu Maharaj (T)")?.code).toBe("KOP");
+    expect(stationPlace(null, "Bengaluru")?.code).toBe("SBC");
+    expect(stationPlace(null, "Lucknow/ Lucknow Jn.")?.code).toBe("LJN");
+    expect(stationPlace(null, "Digha")?.code).toBe("DGHA");
+    expect(stationPlace(null, "Gandhinagar")?.code).toBe("GNC");
+    expect(stationPlaceById("station-smvb")?.code).toBe("SMVB");
+    expect(stationPlaceById("station-mas")?.code).toBe("MAS");
+    expect(stationPlaceById("city-chennai")).toBeNull();
+  });
+
+  it("most trains now resolve both endpoints", () => {
+    const trains = "0123456789".split("").flatMap((d) =>
+      JSON.parse(readFileSync(`public/data/trains-${d}.json`, "utf8")),
+    );
+    const unresolved = trains.filter(
+      (train: { from: [string | null, string]; to: [string | null, string] }) =>
+        !stationPlace(train.from[0], train.from[1]) || !stationPlace(train.to[0], train.to[1]),
+    );
+    // Was 470 before alias/extra-station resolution; the rest open the
+    // segment picker instead of failing silently.
+    expect(unresolved.length).toBeLessThan(250);
   });
 
   it("flags unknown train numbers instead of failing silently", () => {

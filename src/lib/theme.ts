@@ -4,15 +4,17 @@ export type ResolvedTheme = "light" | "dark";
 export const THEME_KEY = "sunseat.theme.v1";
 
 export function readThemePreference(): ThemePreference {
-  if (typeof localStorage === "undefined") return "system";
-  const raw = localStorage.getItem(THEME_KEY);
-  if (raw === "light" || raw === "dark" || raw === "system") return raw;
+  try {
+    const raw = localStorage.getItem(THEME_KEY);
+    if (raw === "light" || raw === "dark" || raw === "system") return raw;
+  } catch { /* storage unavailable */ }
   return "system";
 }
 
 export function writeThemePreference(preference: ThemePreference) {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(THEME_KEY, preference);
+  try {
+    localStorage.setItem(THEME_KEY, preference);
+  } catch { /* storage unavailable */ }
 }
 
 export function systemTheme(): ResolvedTheme {

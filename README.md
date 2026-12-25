@@ -38,8 +38,13 @@ suburban/passenger service, so some numbers will not be found — the app says
 so and lets you enter stations/time manually. Always confirm on NTES/IRCTC.
 
 Rebuild the database with `python3 scripts/update-trains.py`
-(writes `public/data/trains-index.json` + `trains-routes.json`, lazy-loaded
-by the app, not part of the JS bundle).
+(writes `public/data/trains-index.json`, `trains-<digit>.json` search chunks
+and `trains-routes-<prefix>.json` route chunks; loaded on demand by the app,
+not part of the JS bundle). Timetable name variants (e.g. Vasco-de-Gama,
+Kolhapur) and a few newer terminals missing from the sources (SMVB, NHLN,
+GODA — coordinates checked against Wikipedia/OpenStreetMap) are resolved in
+`src/lib/trains.ts`; trains whose endpoint still has no coordinates open the
+boarding/alighting picker for the stops that do.
 
 ## Scripts
 

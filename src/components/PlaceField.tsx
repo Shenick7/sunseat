@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18nContext";
 import { searchPlaces } from "../lib/places";
-import { trainDbLoaded, trainStationPlaces } from "../lib/trains";
+import { loadTrainDb, trainDbLoaded, trainStationPlaces } from "../lib/trains";
 import type { Place, TravelMode } from "../lib/types";
 
 interface PlaceFieldProps {
@@ -21,7 +21,8 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   const valueRef = useRef(value);
-  const extra = mode === "train" && trainDbLoaded() ? trainStationPlaces() : [];
+  const [trainDbReady, setTrainDbReady] = useState(trainDbLoaded());
+  const extra = mode === "train" && (trainDbReady || trainDbLoaded()) ? trainStationPlaces() : [];
   const results = searchPlaces(query, mode, 7, extra);
   const valueLabel = value?.label ?? "";
 
@@ -57,7 +58,19 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
         placeholder={placeholder}
         autoComplete="off"
         spellCheck={false}
-        onFocus={() => setOpen(true)}
+        role="combobox"
+        aria-expanded={open && Boolean(query.trim()) && results.length > 0}
+        aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={
+          open && results[active] ? `${id}-option-${results[active].id}` : undefined
+        }
+        onFocus={() => {
+          setOpen(true);
+          if (mode === "train" && !trainDbLoaded()) {
+            void loadTrainDb().then(() => setTrainDbReady(true)).catch(() => undefined);
+          }
+        }}
         onBlur={() => {
           window.setTimeout(() => {
             setOpen(false);
@@ -91,11 +104,14 @@ export function PlaceField({ label, mode, value, placeholder, onChange }: PlaceF
         </p>
       )}
       {open && query.trim() && results.length > 0 && (
-        <ul className="suggest" role="listbox">
+        <ul className="suggest" role="listbox" id={`${id}-list`} aria-label={label}>
           {results.map((place, index) => (
             <li key={place.id} role="option" aria-selected={index === active}>
               <button
                 type="button"
+                id={`${id}-option-${place.id}`}
+                role="option"
+                aria-selected={index === active}
                 className={index === active ? "active" : ""}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(place)}

@@ -54,7 +54,20 @@ export function zonedTimeToUtc(
   // gap instead of silently landing before it (zone-dependent before).
   const check = partsInZone(new Date(utc), timeZone);
   const checkAsUtc = Date.UTC(check.year, check.month - 1, check.day, check.hour, check.minute, 0);
-  if (checkAsUtc !== wallAsUtc) utc += Math.abs(wallAsUtc - checkAsUtc) || 3600000;
+  if (checkAsUtc !== wallAsUtc) {
+    // Spring-forward gap: the wall time does not exist. Shift forward by
+    // the gap size (offset change across the transition), then solve for
+    // that real wall time. (Abs-diff overshoots east of UTC: Sydney 02:30
+    // landed at 04:30 instead of 03:30.)
+    const gap =
+      Math.abs(
+        offsetMs(new Date(wallAsUtc + 86400000), timeZone) -
+          offsetMs(new Date(wallAsUtc - 86400000), timeZone),
+      ) || 3600000;
+    const target = wallAsUtc + gap;
+    utc = target - offsetMs(new Date(target), timeZone);
+    utc = target - offsetMs(new Date(utc), timeZone);
+  }
   return new Date(utc);
 }
 

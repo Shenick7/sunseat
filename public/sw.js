@@ -1,4 +1,4 @@
-const CACHE = "sunseat-shell-v7";
+const CACHE = "sunseat-shell-v8";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
 
 self.addEventListener("install", (event) => {
@@ -40,7 +40,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first so a new deploy is not stuck behind a stale hashed bundle.
+  // Network-first so a new deploy or timetable update is never stuck
+  // behind a stale cache. Cache is only the offline fallback.
   event.respondWith(
     fetch(request)
       .then((response) => {
