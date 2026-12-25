@@ -1,7 +1,7 @@
 import { interpolateGreatCircle } from "./geo";
 import type { Place, TravelMode, Waypoint } from "./types";
 
-export type RouteSource = "curated-corridor" | "great-circle-flight" | "estimated-geodesic";
+export type RouteSource = "curated-corridor" | "great-circle-flight" | "estimated-geodesic" | "timetable-halts";
 export type RouteConfidence = "High" | "Estimated" | "Medium";
 
 export interface RouteGeometry {
@@ -479,7 +479,29 @@ function greatCircleWaypoints(origin: Place, destination: Place, samples = 12): 
   return points;
 }
 
-export function resolveRouteGeometry(origin: Place, destination: Place, mode: TravelMode): RouteGeometry {
+/**
+ * Route geometry. For trains picked from the timetable, `via` holds the real
+ * intermediate halts (with database coordinates) between boarding and
+ * alighting; those beat a generic corridor because they are this train's
+ * actual line.
+ */
+export function resolveRouteGeometry(
+  origin: Place,
+  destination: Place,
+  mode: TravelMode,
+  via?: Waypoint[],
+): RouteGeometry {
+  const halts = mode === "train" && via ? via : [];
+  const haltsGeometry: RouteGeometry = {
+    waypoints: halts,
+    source: "timetable-halts",
+    confidence: "Medium",
+    label: "Real timetable halts · Medium",
+    notes: [
+      "The route runs through this train's real timetable halts (Trains at a Glance 2026). Track curves between halts are still simplified.",
+    ],
+  };
+  if (halts.length >= 2) return haltsGeometry;
   if (mode === "flight") {
     return {
       waypoints: greatCircleWaypoints(origin, destination),
@@ -504,6 +526,8 @@ export function resolveRouteGeometry(origin: Place, destination: Place, mode: Tr
       ],
     };
   }
+
+  if (halts.length === 1) return haltsGeometry;
 
   return {
     waypoints: [],

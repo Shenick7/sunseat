@@ -1,6 +1,6 @@
 import { analyzeJourney, type JourneyResult } from "./journey";
 import { isRealIsoDate, parseIsoDate, zonedTimeToUtc } from "./time";
-import type { Place, Priority, TravelMode } from "./types";
+import type { Place, Priority, TravelMode, Waypoint } from "./types";
 
 export const DEFAULT_COMPARE_TIMES = ["06:00", "08:00", "12:00", "16:00", "20:00"];
 
@@ -39,6 +39,8 @@ export function compareDepartureTimes(options: {
   durationMin: number;
   priority: Priority;
   times?: string[];
+  /** Train timetable halts, kept so every compared slot uses the same line. */
+  via?: Waypoint[];
 }): DepartureSlot[] {
   const times = options.times?.length ? options.times : DEFAULT_COMPARE_TIMES;
   const slots: DepartureSlot[] = [];
@@ -52,6 +54,7 @@ export function compareDepartureTimes(options: {
       departureUtc,
       durationMin: options.durationMin,
       priority: options.priority,
+      via: options.via,
     });
     slots.push({ time, result, recommended: false });
   }
@@ -110,6 +113,7 @@ export function planReturnJourney(options: {
     departureUtc,
     durationMin: options.returnDurationMin,
     priority: options.priority,
+    via: options.outbound.via ? [...options.outbound.via].reverse() : undefined,
   });
   return { outbound: options.outbound, inbound };
 }

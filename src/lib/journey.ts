@@ -86,6 +86,7 @@ export interface JourneyResult {
   routeNotes: string[];
   cruiseAltitudeM: number;
   altitudeNote: string | null;
+  via?: Waypoint[];
 }
 
 export interface JourneyInput {
@@ -96,6 +97,8 @@ export interface JourneyInput {
   durationMin: number;
   priority: Priority;
   cruiseAltitudeM?: number;
+  /** Train only: real intermediate halts between boarding and alighting. */
+  via?: Waypoint[];
 }
 
 const SAMPLE_STEP_MIN = 5;
@@ -117,12 +120,12 @@ export function estimateDurationMin(distanceKm: number, mode: TravelMode): numbe
   return Math.max(30, Math.round((hours * 60) / 15) * 15);
 }
 
-export function routeDistanceKm(origin: Place, destination: Place, mode: TravelMode): number {
-  return buildJourneyPath(origin, destination, mode).totalKm;
+export function routeDistanceKm(origin: Place, destination: Place, mode: TravelMode, via?: Waypoint[]): number {
+  return buildJourneyPath(origin, destination, mode, via).totalKm;
 }
 
-export function buildJourneyPath(origin: Place, destination: Place, mode: TravelMode): SampledPath {
-  const geometry = resolveRouteGeometry(origin, destination, mode);
+export function buildJourneyPath(origin: Place, destination: Place, mode: TravelMode, via?: Waypoint[]): SampledPath {
+  const geometry = resolveRouteGeometry(origin, destination, mode, via);
   const waypoints: Waypoint[] = [
     { lat: origin.lat, lon: origin.lon, label: origin.city },
     ...geometry.waypoints,
@@ -347,8 +350,8 @@ function buildVerdict(
 
 export function analyzeJourney(input: JourneyInput): JourneyResult {
   const durationMin = Math.min(4320, Math.max(15, input.durationMin));
-  const geometry = resolveRouteGeometry(input.origin, input.destination, input.mode);
-  const path = buildJourneyPath(input.origin, input.destination, input.mode);
+  const geometry = resolveRouteGeometry(input.origin, input.destination, input.mode, input.via);
+  const path = buildJourneyPath(input.origin, input.destination, input.mode, input.via);
   const displayTz = input.origin.tz;
   const cruiseAltitudeM =
     input.mode === "flight" ? Math.max(0, input.cruiseAltitudeM ?? DEFAULT_CRUISE_ALTITUDE_M) : 0;
@@ -498,6 +501,7 @@ export function analyzeJourney(input: JourneyInput): JourneyResult {
     routeNotes: geometry.notes,
     cruiseAltitudeM,
     altitudeNote,
+    via: geometry.source === "timetable-halts" ? input.via : undefined,
   };
 }
 

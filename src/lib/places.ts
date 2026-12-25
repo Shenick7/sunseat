@@ -890,7 +890,8 @@ for (const [name, lat, lon, region, aliases] of INDIA_CITIES) {
 }
 
 for (const [code, name, city, lat, lon, region] of STATIONS) {
-  if (code.endsWith("2")) continue;
+  // Duplicate rows carry a made-up suffix (MAO2, ED3); never show those codes.
+  if (/\d$/.test(code)) continue;
   add(
     makePlace({
       id: `station-${code.toLowerCase()}`,
@@ -975,8 +976,8 @@ function scorePlace(place: Place, query: string): number {
   const city = normalizeSearch(place.city);
   const aliases = place.aliases.map((alias) => normalizeSearch(alias));
   if (code === q) return 100;
-  if (aliases.some((alias) => alias === q)) return 96;
-  if (name === q) return 92;
+  if (name === q) return 96;
+  if (aliases.some((alias) => alias === q)) return 94;
   if (city === q && place.kind === "city") return 92;
   if (city === q) return 74;
   if (compactQ.length >= 4 && (compactSearch(place.name) === compactQ || compactSearch(place.city) === compactQ)) return 90;
@@ -991,9 +992,14 @@ function scorePlace(place: Place, query: string): number {
   return 0;
 }
 
+/** The main long-distance terminal for a city name typed on its own. */
+const MAIN_TERMINALS = new Set([
+  "MAS", "CSMT", "NDLS", "SBC", "HWH", "SC", "PUNE", "MAO", "TPTY", "ADI", "JP", "LKO",
+  "BBS", "PNBE", "GHY", "TVC", "ERS", "CBE", "MDU", "BPL", "NGP", "BZA", "VSKP", "MYS",
+]);
+
 export function searchPlaces(query: string, mode: TravelMode, limit = 8, extra: Place[] = []): Place[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
+  if (!query.trim()) return [];
   const scored: { place: Place; score: number }[] = [];
   const pool = extra.length ? [...PLACES, ...extra] : PLACES;
   const seenIds = new Set<string>();
@@ -1008,7 +1014,19 @@ export function searchPlaces(query: string, mode: TravelMode, limit = 8, extra: 
     if (score === 0) continue;
     if (mode === "flight" && place.kind === "airport") score += 6;
     if (mode === "train" && place.kind === "station") score += 6;
-    if (mode === "bus" && place.kind === "city") score += 4;
+    if (mode === "train" && place.code && MAIN_TERMINALS.has(place.code)) score += 3;
+    if (
+      mode === "train" &&
+      place.kind === "station" &&
+      place.code &&
+      MAIN_TERMINALS.has(place.code) &&
+      normalizeSearch(place.city) === normalizeSearch(query)
+    ) {
+      score = Math.max(score, 99);
+    }
+    // Buses start from the city, not the airport that shares its name.
+    if (mode === "bus" && place.kind === "city") score += 8;
+    if (mode === "bus" && place.kind === "airport") score -= 8;
     if (place.country === "India") score += 1;
     scored.push({ place, score });
   }

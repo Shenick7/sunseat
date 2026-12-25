@@ -180,6 +180,10 @@ export function stationPlace(code: string | null, fallbackName: string): Place |
     stationByNormName.get(norm.replace(/ /g, "")) ?? undefined;
   if (!station) return null;
   const [stationCode, name, lat, lon, state] = station;
+  // Prefer the built-in station: it carries the city corridor key, so a
+  // picked train keeps the curated route instead of a plain geodesic.
+  const builtIn = getPlace(`station-${stationCode.toLowerCase()}`);
+  if (builtIn) return builtIn;
   return {
     id: `station-${stationCode.toLowerCase()}`,
     name: name || fallbackName,
@@ -225,6 +229,25 @@ export function resolveTrainEndpoint(code: string | null, name: string): Place |
 /** Bundled place, or a train-database station restored from a share/recent id. */
 export function resolvePlace(id: string): Place | undefined {
   return getPlace(id) ?? stationPlaceById(id) ?? undefined;
+}
+
+const GENERIC_TRAIN_WORDS = new Set(["express", "exp", "special", "spl", "mail", "passenger", "superfast", "sf", "fast"]);
+
+/**
+ * Short display name: Trains at a Glance prefixes names with both end
+ * stations ("MGR Chennai Central KSR Bengaluru Brindavan Express"). Show
+ * "Brindavan Express" when the rest is a real name; keep the full name
+ * when only a generic word would be left ("Dadar Ballia Special").
+ */
+export function trainDisplayName(train: TrainRecord): string {
+  const prefix = `${train.from[1]} ${train.to[1]} `;
+  if (!train.name.startsWith(prefix)) return train.name;
+  const rest = train.name.slice(prefix.length).trim();
+  const words = rest.split(/\s+/).filter(Boolean);
+  if (!words.length || words.every((word) => GENERIC_TRAIN_WORDS.has(word.toLowerCase().replace(/[^a-z]/g, "")))) {
+    return train.name;
+  }
+  return rest;
 }
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
