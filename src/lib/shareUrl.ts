@@ -28,7 +28,7 @@ export function encodeShareParams(state: ShareTripState): URLSearchParams {
   return params;
 }
 
-export function shareUrlFromState(state: ShareTripState, origin = typeof window === "undefined" ? "https://getsunseat.vercel.app" : window.location.origin): string {
+export function shareUrlFromState(state: ShareTripState, origin = typeof window === "undefined" ? "https://sunseat.darshancalendar.workers.dev" : window.location.origin): string {
   const url = new URL("/", origin);
   url.search = encodeShareParams(state).toString();
   return url.toString();
