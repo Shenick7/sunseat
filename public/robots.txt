@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://sunseat.darshancalendar.workers.dev/sitemap.xml
+Sitemap: https://getsunseat.pages.dev/sitemap.xml
