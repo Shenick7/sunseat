@@ -649,10 +649,45 @@ footer p { margin: 0 0 6px; font-size: 14px; }
     gap: 14px;
     align-items: start;
   }
-  .share-panel { grid-column: 1 / -1; }
+  .share-panel, .metar-hint { grid-column: 1 / -1; }
   .stats.triple { display: grid; grid-template-columns: 1fr 1fr 1fr; }
   .readout { grid-template-columns: repeat(5, 1fr); }
 }
+
+.metar-hint { margin-bottom: 14px; }
+.metar-list {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.metar-list li {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  background: var(--chip);
+}
+.metar-airport {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.metar-headline {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.metar-views {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.metar-hint .hint { margin: 0 0 4px; }
 
 .train-selected { margin-top: 0.5rem; }
 .train-selected p { margin: 0.25rem 0; }
