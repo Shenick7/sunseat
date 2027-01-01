@@ -2,7 +2,7 @@
 
 SunSeat is a 100% free, client-side Window-Seat Sun & View Picker for Indian Trains, Buses & Flights.
 
-It tells travellers which window seat — Left or Right — to book for shade, sunrise, sunset, or a potential scenic view. Solar, route, and seat calculations run in the browser. Optional weather uses the free Open-Meteo API with no key; if weather is unavailable, SunSeat stays in astronomical mode.
+It tells travellers which window seat — Left or Right — to book for shade, sunrise, sunset, or a potential scenic view. Solar, route, and seat calculations run in the browser. Optional weather uses the free Open-Meteo API with no key; if weather is unavailable, SunSeat stays in astronomical mode. When a route uses a covered Indian airport, SunSeat may also show the current NOAA AviationWeather METAR observation from the public India Intel feed. That hint is the latest airport observation, not a forecast for the flight, and it stays hidden if the airport is uncovered or the feed fails.
 
 ## What it does
 
@@ -14,6 +14,7 @@ It tells travellers which window seat — Left or Right — to book for shade, s
 - Visual seat maps for Indian train, bus, and flight layouts, plus a family seat planner
 - Best departure comparison, delay recalculation, independent return trips, and multi-leg planning
 - Weather-aware context from Open-Meteo, clearly separated from astronomical sun geometry
+- Optional current METAR hint for covered Indian departure/arrival airports (NOAA AviationWeather, not a flight-time forecast)
 - Validated scenic corridors, photography windows, Comfort Score, and an optional sun compass
 - Light/dark theme, English / हिन्दी / தமிழ், and an offline-first PWA shell
 - Share card PNG, Web Share, WhatsApp summary, and a URL that restores the exact trip

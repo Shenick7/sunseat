@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { AirportConditionsHint } from "./components/AirportConditionsHint";
 import { CabinView } from "./components/CabinView";
 import { ComfortScore } from "./components/ComfortScore";
 import { PlaceField } from "./components/PlaceField";
@@ -54,6 +55,7 @@ import {
   zonedParts,
   zonedTimeToUtc,
 } from "./lib/time";
+import { loadAirportConditions, type AirportConditionsHint as AirportHint } from "./lib/metar";
 import { loadJourneyWeather, summariseJourneyWeather, type WeatherState } from "./lib/weather";
 import type { Place, Priority, TravelMode, Waypoint } from "./lib/types";
 import { I18nProvider, useI18n } from "./i18n/I18nContext";
@@ -203,6 +205,7 @@ function SunSeatApp() {
     notice: "",
     freshnessLabel: null,
   });
+  const [airportHints, setAirportHints] = useState<AirportHint[]>([]);
   const playRef = useRef<number | null>(null);
   const scrubRef = useRef(0);
   const resultRef = useRef<JourneyResult | null>(null);
@@ -345,6 +348,25 @@ function SunSeatApp() {
       online,
     }).then((next) => {
       if (!cancelled) setWeather(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [result, online]);
+
+  useEffect(() => {
+    if (!result) {
+      setAirportHints([]);
+      return;
+    }
+    let cancelled = false;
+    setAirportHints([]);
+    void loadAirportConditions({
+      origin: result.origin,
+      destination: result.destination,
+      online,
+    }).then((hints) => {
+      if (!cancelled) setAirportHints(hints);
     });
     return () => {
       cancelled = true;
@@ -1320,6 +1342,7 @@ function SunSeatApp() {
                 </dl>
               </section>
 
+              <AirportConditionsHint hints={airportHints} />
               <WeatherPanel result={result} weather={weather} />
               <ComfortScore result={result} meanCloudCoverPct={weatherSummary?.meanCloudCoverPct ?? null} />
 

@@ -116,7 +116,7 @@ test.describe("SunSeat playback and core flows", () => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (msg) => {
-      if (msg.type() === "error" && !/429|open-meteo/i.test(msg.text())) errors.push(msg.text());
+      if (msg.type() === "error" && !/429|open-meteo|india-intel-worker|metar/i.test(msg.text())) errors.push(msg.text());
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
@@ -306,6 +306,61 @@ test.describe("Phase 4-6 weather, scenic, UX, and PWA", () => {
     await expect(page.getByText("Astronomical prediction")).toBeVisible();
     await expect(page.locator(".weather-panel")).toContainText(/astronomical mode|Weather is unavailable|Weather request failed/i);
     await expect(page.getByText("SunSeat Comfort Score").first()).toBeVisible();
+  });
+
+  test("shows a current METAR hint for covered Indian airports and hides it when the feed fails", async ({ page }) => {
+    await page.route("https://india-intel-worker.darshancalendar.workers.dev/v1/public/metar", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          source: { id: "noaa-metar", name: "NOAA AviationWeather.gov METAR" },
+          status: "ok",
+          data: [
+            {
+              icao: "VIDP",
+              iata: "DEL",
+              city: "Delhi",
+              visibKm: 8,
+              wxCode: "OVC",
+              wxLabel: "Overcast",
+              observedAtUTC: "2027-01-01T19:30:00.000Z",
+              rawOb: "METAR VIDP 011930Z 25004KT 8000 OVC020 10/06 Q1019 NOSIG",
+            },
+            {
+              icao: "VABB",
+              iata: "BOM",
+              city: "Mumbai",
+              visibKm: 10,
+              wxCode: "CLR",
+              wxLabel: "Clear / Fair",
+              observedAtUTC: "2027-01-01T19:30:00.000Z",
+              rawOb: "METAR VABB 011930Z 08003KT 9999 NSC 27/18 Q1014 NOSIG",
+            },
+          ],
+        }),
+      });
+    });
+    await page.goto("/");
+    await expect(page.locator(".metar-hint")).toHaveCount(0);
+    await page.getByRole("button", { name: /Delhi → Mumbai/ }).click();
+    await expect(page.locator(".metar-hint")).toBeVisible();
+    await expect(page.locator(".metar-hint")).toContainText("Current conditions at departure/arrival airport");
+    await expect(page.locator(".metar-hint")).toContainText("not a forecast for your flight time");
+    await expect(page.locator(".metar-hint")).toContainText("Overcast at departure now, views may be limited");
+    await expect(page.locator(".metar-hint")).toContainText("Clear skies at arrival now");
+    await expect(page.locator(".metar-hint")).toContainText("Current observation");
+    await expect(page.locator(".metar-hint")).toContainText("IST");
+    await expect(page.locator(".metar-hint")).toContainText("NOAA AviationWeather METAR");
+    await expect(page.locator(".metar-hint")).toContainText(/Observation/);
+    await expect(page.locator(".metar-hint")).toContainText("Views: limited");
+    await expect(page.locator(".metar-hint")).toContainText("Views: likely open");
+
+    await page.unroute("https://india-intel-worker.darshancalendar.workers.dev/v1/public/metar");
+    await page.route("https://india-intel-worker.darshancalendar.workers.dev/v1/public/metar", (route) => route.abort());
+    await page.getByRole("button", { name: /Chennai → Dubai/ }).click();
+    await expect(page.locator(".verdict h2")).toBeVisible();
+    await expect(page.locator(".metar-hint")).toHaveCount(0);
   });
 
   test("shows scenic opportunities on Mumbai to Goa and keeps honest wording", async ({ page }) => {
