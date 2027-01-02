@@ -495,7 +495,7 @@ test.describe("Phase 4-6 weather, scenic, UX, and PWA", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     for (const path of ["/", "/golden-hour"]) {
       await page.goto(path);
-      await expect(page.getByRole("heading", { name: path === "/" ? "SunSeat" : "Golden-hour moments", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: path === "/" ? "SunSeat" : "Golden-hour moments" })).toBeVisible();
       await expect(page.locator("details.more-free-tools")).toHaveCount(1);
       await expect(page.locator("#static-more-free-tools")).toHaveCount(0);
       const tools = page.locator("details.more-free-tools");
