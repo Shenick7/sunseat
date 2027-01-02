@@ -214,7 +214,7 @@ export const en = {
   compassHint: "Turn until the marker sits at the top to face the sun.",
   privacyTitle: "Privacy",
   privacyBody:
-    "All solar, route, and seat calculations run on your device. Optional weather fetches send only the route midpoint coordinates to Open-Meteo. Optional airport conditions download a public METAR list and do not send trip details. SunSeat uses no tracking, analytics, ads, or accounts.",
+    "All solar, route, and seat calculations run on your device. Optional weather fetches send only the route midpoint coordinates to Open-Meteo. Optional airport conditions download a public METAR list and do not send trip details. SunSeat uses Cloudflare Web Analytics, which is privacy-friendly: no cookies, no cross-site tracking, aggregate page-view counts only. It uses no ads or accounts.",
   footerCredit: "SunSeat — A Shenick Jain Product • Free forever",
   footerSolar: "Solar angles use NOAA sun-position equations, computed on your device. Weather, when available, comes from Open-Meteo.",
   nightHeadline: "Night journey — no direct sunlight",

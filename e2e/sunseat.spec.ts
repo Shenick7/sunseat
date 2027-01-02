@@ -490,4 +490,31 @@ test.describe("Phase 4-6 weather, scenic, UX, and PWA", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Golden-hour moments" })).toBeVisible();
     await expect(page).toHaveTitle(/Golden-hour moments/);
   });
+
+  test("shows one more-free-tools footer on home and golden-hour", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/", "/golden-hour"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name: path === "/" ? "SunSeat" : "Golden-hour moments", exact: true })).toBeVisible();
+      await expect(page.locator("details.more-free-tools")).toHaveCount(1);
+      await expect(page.locator("#static-more-free-tools")).toHaveCount(0);
+      const tools = page.locator("details.more-free-tools");
+      await tools.locator("summary").click();
+      await expect(tools.getByRole("link", { name: "SJ Tours and Travels" })).toHaveAttribute(
+        "href",
+        "https://www.sjtravel.in/trip-quote",
+      );
+      await expect(tools.getByRole("link", { name: "SunSeat" })).toHaveCount(0);
+      await expect(tools.locator("a")).toHaveCount(7);
+    }
+
+    const homeHtml = await (await page.request.get("/")).text();
+    const goldenHtml = await (await page.request.get("/golden-hour/index.html")).text();
+    for (const html of [homeHtml, goldenHtml]) {
+      expect(html).toContain("More free tools from us");
+      expect(html).toContain('href="https://www.sjtravel.in/trip-quote"');
+      expect(html).toContain('href="https://preppal-ugcnet.pages.dev/exam-mode/"');
+      expect(html).not.toContain('href="https://getsunseat.pages.dev/golden-hour">SunSeat');
+    }
+  });
 });
