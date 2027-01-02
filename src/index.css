@@ -649,7 +649,7 @@ footer p { margin: 0 0 6px; font-size: 14px; }
     gap: 14px;
     align-items: start;
   }
-  .share-panel, .metar-hint { grid-column: 1 / -1; }
+  .share-panel, .metar-hint, .golden-hour-panel { grid-column: 1 / -1; }
   .stats.triple { display: grid; grid-template-columns: 1fr 1fr 1fr; }
   .readout { grid-template-columns: repeat(5, 1fr); }
 }
@@ -688,6 +688,85 @@ footer p { margin: 0 0 6px; font-size: 14px; }
   color: var(--ink);
 }
 .metar-hint .hint { margin: 0 0 4px; }
+
+.site-nav {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 4px;
+  background: var(--switch);
+  border-radius: 16px;
+}
+.site-nav a {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  text-decoration: none;
+  color: var(--ink);
+  font-weight: 650;
+  text-align: center;
+}
+.site-nav a.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+.golden-hour-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.golden-hour-item {
+  background: #fff6e4;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.golden-hour-item strong {
+  font-size: 20px;
+  line-height: 1.25;
+}
+.golden-hour-item span,
+.golden-hour-kind {
+  color: var(--muted);
+  font-size: 13px;
+}
+.golden-hour-kind {
+  margin: 0;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--eyebrow);
+}
+.golden-hour-item.kind-sunrise,
+.golden-hour-item.kind-sunset {
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+.golden-hour-verdict {
+  margin: 8px 0;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.golden-hour-actions { margin-top: 14px; }
+.golden-hour-more { margin: 12px 0 0; }
+.golden-hour-more a {
+  color: var(--ink);
+  font-weight: 700;
+}
+:root[data-theme="dark"] .golden-hour-item { background: #3a2e16; }
+.golden-hour-panel h2 {
+  font-family: Fraunces, Georgia, serif;
+  font-size: clamp(26px, 5vw, 36px);
+  line-height: 1.15;
+  margin: 6px 0 8px;
+}
 
 .train-selected { margin-top: 0.5rem; }
 .train-selected p { margin: 0.25rem 0; }

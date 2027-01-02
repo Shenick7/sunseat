@@ -1,5 +1,16 @@
-const CACHE = "sunseat-shell-v8";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/og.jpg"];
+const CACHE = "sunseat-shell-v9";
+const SHELL = [
+  "/",
+  "/index.html",
+  "/golden-hour",
+  "/golden-hour/",
+  "/golden-hour/index.html",
+  "/manifest.webmanifest",
+  "/favicon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/og.jpg",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -28,14 +39,16 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
+    const golden = url.pathname === "/golden-hour" || url.pathname === "/golden-hour/" || url.pathname === "/golden-hour/index.html";
+    const shell = golden ? "/golden-hour/index.html" : "/index.html";
     event.respondWith(
       fetch(request)
         .then((response) => {
           const copy = response.clone();
-          void caches.open(CACHE).then((cache) => cache.put("/index.html", copy));
+          void caches.open(CACHE).then((cache) => cache.put(shell, copy));
           return response;
         })
-        .catch(() => caches.match("/index.html").then((cached) => cached || caches.match("/"))),
+        .catch(() => caches.match(shell).then((cached) => cached || caches.match("/index.html") || caches.match("/"))),
     );
     return;
   }

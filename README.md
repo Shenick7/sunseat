@@ -15,6 +15,7 @@ It tells travellers which window seat — Left or Right — to book for shade, s
 - Best departure comparison, delay recalculation, independent return trips, and multi-leg planning
 - Weather-aware context from Open-Meteo, clearly separated from astronomical sun geometry
 - Optional current METAR hint for covered Indian departure/arrival airports (NOAA AviationWeather, not a flight-time forecast)
+- Golden-hour moments: sunrise, sunset, and golden-hour timeline with window side, calendar reminders, and a shareable summary
 - Validated scenic corridors, photography windows, Comfort Score, and an optional sun compass
 - Light/dark theme, English / हिन्दी / தமிழ், and an offline-first PWA shell
 - Share card PNG, Web Share, WhatsApp summary, and a URL that restores the exact trip
@@ -61,6 +62,6 @@ npm run build
 
 ## Deploy
 
-The production build is a static Vite app in `dist`. `vercel.json` rewrites unknown paths to `index.html` and sets security headers.
+The production build is a static Vite app in `dist`. `npm run build` also writes `dist/golden-hour/index.html` with its own title, description, and Open Graph tags. Cloudflare Pages is the host; `public/_headers` sets CSP. `vercel.json` is unused leftover and is not part of the Cloudflare deploy.
 
 SunSeat — A Shenick Jain Product • Free forever
