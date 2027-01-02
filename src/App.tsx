@@ -3,6 +3,7 @@ import { AirportConditionsHint } from "./components/AirportConditionsHint";
 import { CabinView } from "./components/CabinView";
 import { ComfortScore } from "./components/ComfortScore";
 import { GoldenHourPanel } from "./components/GoldenHourPanel";
+import { MoreFreeTools } from "./components/MoreFreeTools";
 import { PlaceField } from "./components/PlaceField";
 import { WeatherPanel } from "./components/WeatherPanel";
 import { POPULAR_CORRIDORS } from "./lib/corridors";
@@ -1494,6 +1495,7 @@ function SunSeatApp() {
           <strong>{t("privacyTitle")}. </strong>
           {t("privacyBody")}
         </p>
+        <MoreFreeTools />
       </footer>
     </div>
   );
