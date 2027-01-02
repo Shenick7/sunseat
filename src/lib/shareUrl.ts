@@ -28,8 +28,12 @@ export function encodeShareParams(state: ShareTripState): URLSearchParams {
   return params;
 }
 
-export function shareUrlFromState(state: ShareTripState, origin = typeof window === "undefined" ? "https://getsunseat.pages.dev" : window.location.origin): string {
-  const url = new URL("/", origin);
+export function shareUrlFromState(
+  state: ShareTripState,
+  origin = typeof window === "undefined" ? "https://getsunseat.pages.dev" : window.location.origin,
+  path = "/",
+): string {
+  const url = new URL(path, origin);
   url.search = encodeShareParams(state).toString();
   return url.toString();
 }

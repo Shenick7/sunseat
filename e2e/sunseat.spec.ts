@@ -25,7 +25,13 @@ test.describe("SunSeat playback and core flows", () => {
 
     await play.click();
     await page.waitForTimeout(300);
-    await scrub.fill("40");
+    await scrub.evaluate((node) => {
+      const input = node as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "40");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await expect(page.getByRole("button", { name: "Play journey playback" })).toBeVisible();
     expect(await scrub.inputValue()).toBe("40");
 
@@ -445,5 +451,43 @@ test.describe("Phase 4-6 weather, scenic, UX, and PWA", () => {
     await expect(page.getByRole("heading", { name: "Live Sun Compass" })).toBeVisible();
     await page.getByRole("button", { name: "Use my location and compass" }).click();
     await expect(page.locator(".compass-panel")).toContainText(/permission|heading|Location|compass/i);
+  });
+
+  test("opens golden-hour moments, shows computed sunrise or sunset, and downloads an .ics reminder", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(page.getByRole("navigation", { name: "SunSeat pages" })).toBeVisible();
+    await page.locator('input[type="date"]').fill("2027-01-02");
+    await page.locator('input[type="time"]').fill("13:30");
+    await page.getByRole("link", { name: "Golden-hour moments" }).click();
+    await expect(page).toHaveURL(/\/golden-hour/);
+    await expect(page.getByRole("heading", { level: 1, name: "Golden-hour moments" })).toBeVisible();
+    await expect(page.locator(".golden-hour-panel")).toContainText(/Sunset|Sunrise/);
+    await expect(page.locator(".golden-hour-panel")).toContainText(/window|near/i);
+    await expect(page.locator(".golden-hour-panel")).toContainText("NOAA solar-position");
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Remind me" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/\.ics$/);
+    const dest = "/tmp/sunseat-e2e-golden-hour.ics";
+    await download.saveAs(dest);
+    const ics = fs.readFileSync(dest, "utf8");
+    expect(ics).toContain("BEGIN:VCALENDAR");
+    expect(ics).toContain("BEGIN:VALARM");
+    expect(ics).toContain("TRIGGER:-PT10M");
+    expect(ics).toContain("DTSTART:");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+
+    const seo = await page.request.get("/golden-hour/index.html");
+    expect(seo.ok()).toBeTruthy();
+    const seoHtml = await seo.text();
+    expect(seoHtml).toContain("Golden-hour moments — sunrise and sunset on your route | SunSeat");
+    expect(seoHtml).toContain('rel="canonical" href="https://getsunseat.pages.dev/golden-hour"');
+    expect(seoHtml).toContain('name="google-site-verification"');
+
+    await page.goto("/golden-hour/");
+    await expect(page.getByRole("heading", { level: 1, name: "Golden-hour moments" })).toBeVisible();
+    await expect(page).toHaveTitle(/Golden-hour moments/);
   });
 });

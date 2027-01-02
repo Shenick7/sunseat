@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AirportConditionsHint } from "./components/AirportConditionsHint";
 import { CabinView } from "./components/CabinView";
 import { ComfortScore } from "./components/ComfortScore";
+import { GoldenHourPanel } from "./components/GoldenHourPanel";
 import { PlaceField } from "./components/PlaceField";
 import { WeatherPanel } from "./components/WeatherPanel";
 import { POPULAR_CORRIDORS } from "./lib/corridors";
@@ -15,6 +16,7 @@ import {
 } from "./lib/journey";
 import { applyLocale, LOCALES, type Locale } from "./lib/locale";
 import { getPlace, PLACES } from "./lib/places";
+import { pageFromPath, pathForPage, type AppPage } from "./lib/page";
 import { downloadBlob, renderShareCard } from "./lib/shareCard";
 import { parseShareParams, shareUrlFromState, writeShareParams } from "./lib/shareUrl";
 import {
@@ -155,6 +157,9 @@ function SunSeatApp() {
   const initialSchedule = sensibleDeparture(initialOrigin?.tz ?? "Asia/Kolkata");
   const initialDistance = initialOrigin && initialDest ? routeDistanceKm(initialOrigin, initialDest, initialMode) : 0;
 
+  const [page, setPage] = useState<AppPage>(() =>
+    typeof window === "undefined" ? "home" : pageFromPath(window.location.pathname),
+  );
   const [mode, setMode] = useState<TravelMode>(initialMode);
   const [origin, setOrigin] = useState<Place | null>(initialOrigin);
   const [destination, setDestination] = useState<Place | null>(initialDest);
@@ -208,6 +213,7 @@ function SunSeatApp() {
   const [airportHints, setAirportHints] = useState<AirportHint[]>([]);
   const playRef = useRef<number | null>(null);
   const scrubRef = useRef(0);
+  const playingRef = useRef(false);
   const resultRef = useRef<JourneyResult | null>(null);
 
   useEffect(() => {
@@ -216,6 +222,36 @@ function SunSeatApp() {
     applyTheme(theme);
     applyLocale(locale);
   }, []);
+
+  useEffect(() => {
+    const onPop = () => setPage(pageFromPath(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    const golden = page === "golden-hour";
+    document.title = golden
+      ? "Golden-hour moments — sunrise and sunset on your route | SunSeat"
+      : "SunSeat — Which side of the train, bus, or flight to sit for shade or views";
+    const description = golden
+      ? "See when sunrise, sunset, and golden hour fall on your train, bus, or flight — local time, place on the route, and which window. Free NOAA solar calculation. No login."
+      : "SunSeat tells you which window seat to book for shade, sunrise, sunset, or scenic views on trains, buses, and flights. Free, offline-capable solar calculator. No login.";
+    const canonical = golden ? "https://getsunseat.pages.dev/golden-hour" : "https://getsunseat.pages.dev/";
+    document.querySelector('meta[name="description"]')?.setAttribute("content", description);
+    document.querySelector('link[rel="canonical"]')?.setAttribute("href", canonical);
+    document.querySelector('meta[property="og:url"]')?.setAttribute("content", canonical);
+    document.querySelector('meta[property="og:title"]')?.setAttribute(
+      "content",
+      golden ? "Golden-hour moments — SunSeat" : "SunSeat — A Shenick Jain Product",
+    );
+    document.querySelector('meta[property="og:description"]')?.setAttribute(
+      "content",
+      golden
+        ? "Timeline of sunrise, sunset, and golden hour on your planned journey, with window side, calendar reminders, and a shareable summary."
+        : "Find the shaded window seat or the sunrise, sunset, and scenic side on Indian trains, buses, and flights.",
+    );
+  }, [page, t]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -382,6 +418,10 @@ function SunSeatApp() {
   }, [result]);
 
   useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
+
+  useEffect(() => {
     if (!playing) return;
     const journey = resultRef.current;
     if (!journey) {
@@ -390,6 +430,10 @@ function SunSeatApp() {
     }
     let last = performance.now();
     const tick = (now: number) => {
+      if (!playingRef.current) {
+        playRef.current = null;
+        return;
+      }
       const current = resultRef.current;
       if (!current) {
         setPlaying(false);
@@ -733,6 +777,31 @@ function SunSeatApp() {
     setTheme((current) => (current === "system" ? "light" : current === "light" ? "dark" : "system"));
   }
 
+  function goTo(next: AppPage) {
+    const path = pathForPage(next);
+    const search = window.location.search;
+    window.history.pushState(null, "", `${path}${search}`);
+    setPage(next);
+    window.scrollTo(0, 0);
+  }
+
+  const shareState = useMemo(
+    () =>
+      result
+        ? {
+            mode,
+            originId: result.origin.id,
+            destId: result.destination.id,
+            date,
+            time,
+            durationMin: activeDuration,
+            priority,
+            layoutId,
+          }
+        : null,
+    [result, mode, date, time, activeDuration, priority, layoutId],
+  );
+
   return (
     <div className="page">
       <a className="skip-link" href="#planner">
@@ -761,12 +830,37 @@ function SunSeatApp() {
             {t("theme")}: {theme === "light" ? t("themeLight") : theme === "dark" ? t("themeDark") : t("themeSystem")}
           </button>
         </div>
-        <p className="eyebrow">{t("eyebrow")}</p>
-        <h1>{t("productName")}</h1>
-        <p className="lede">{t("lede")}</p>
+        <p className="eyebrow">{page === "golden-hour" ? t("goldenHourEyebrow") : t("eyebrow")}</p>
+        <h1>{page === "golden-hour" ? t("goldenHourTitle") : t("productName")}</h1>
+        <p className="lede">{page === "golden-hour" ? t("goldenHourPageLede") : t("lede")}</p>
         <p className="credit">{t("productCredit")}</p>
         {!online && <p className="hint">{t("offlineWeather")}</p>}
       </header>
+
+      <nav className="site-nav" aria-label={t("siteNav")}>
+        <a
+          href={`/${typeof window === "undefined" ? "" : window.location.search}`}
+          className={page === "home" ? "on" : ""}
+          aria-current={page === "home" ? "page" : undefined}
+          onClick={(event) => {
+            event.preventDefault();
+            goTo("home");
+          }}
+        >
+          {t("navHome")}
+        </a>
+        <a
+          href={`/golden-hour${typeof window === "undefined" ? "" : window.location.search}`}
+          className={page === "golden-hour" ? "on" : ""}
+          aria-current={page === "golden-hour" ? "page" : undefined}
+          onClick={(event) => {
+            event.preventDefault();
+            goTo("golden-hour");
+          }}
+        >
+          {t("navGoldenHour")}
+        </a>
+      </nav>
 
       <div className="mode-switch" role="tablist" aria-label={t("travelMode")}>
         {MODES.map((item) => (
@@ -1152,7 +1246,13 @@ function SunSeatApp() {
         </section>
       )}
 
-      {result && live && localized && (
+      {result && live && localized && page === "golden-hour" && shareState && (
+        <div className="results-wrap">
+          <GoldenHourPanel result={result} shareState={shareState} />
+        </div>
+      )}
+
+      {result && live && localized && page === "home" && (
         <div className="results-wrap">
           <div className="mode-switch result-tabs" role="tablist" aria-label={t("resultSections")}>
             {(
@@ -1228,26 +1328,9 @@ function SunSeatApp() {
                     <strong>{t("minutes", { n: Math.round(result.rightHarshMin) })}</strong>
                   </div>
                 </div>
-                {result.events.length > 0 ? (
-                  <ul className="events">
-                    {result.events.map((event) => (
-                      <li key={`${event.kind}-${event.minutes}`}>
-                        <strong>
-                          {event.kind === "sunrise" ? t("sunrise") : t("sunset")} {event.timeLabel}
-                        </strong>
-                        <span>
-                          {event.side === "left" || event.side === "right"
-                            ? t("windowSide", { side: event.side === "left" ? t("left") : t("right") })
-                            : t("sunSide", { side: event.side })}{" "}
-                          · {t("nearPlace", { place: event.placeLabel })}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="hint">{t("noSunriseSunset")}</p>
-                )}
               </section>
+
+              {shareState ? <GoldenHourPanel result={result} shareState={shareState} compact /> : null}
 
               <section className="panel cabin-panel">
                 <div className="cabin-head">
@@ -1272,6 +1355,7 @@ function SunSeatApp() {
                       onClick={() => {
                         if (!result) return;
                         if (playing) {
+                          playingRef.current = false;
                           setPlaying(false);
                           return;
                         }
@@ -1279,6 +1363,7 @@ function SunSeatApp() {
                           scrubRef.current = 0;
                           setScrub(0);
                         }
+                        playingRef.current = true;
                         setPlaying(true);
                       }}
                     >
@@ -1299,8 +1384,19 @@ function SunSeatApp() {
                     max={result.durationMin}
                     step={1}
                     value={Math.round(scrub)}
+                    onPointerDown={() => {
+                      playingRef.current = false;
+                      setPlaying(false);
+                    }}
+                    onInput={(event) => {
+                      const next = Number(event.currentTarget.value);
+                      playingRef.current = false;
+                      setPlaying(false);
+                      setScrub(next);
+                    }}
                     onChange={(event) => {
                       const next = Number(event.target.value);
+                      playingRef.current = false;
                       setPlaying(false);
                       setScrub(next);
                     }}
